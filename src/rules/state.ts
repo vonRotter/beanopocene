@@ -28,6 +28,25 @@ export interface Player {
   research: TechId | null;
   /** Ideas stored toward it. */
   ideas: number;
+  /** A rival's stance toward you (rivals only; rivals keep the peace with each other). */
+  dip?: Stance;
+}
+
+/** What a rival thinks of you, and what it remembers. */
+export interface Stance {
+  war: boolean;
+  /** Turn the war or the peace began. */
+  since: number;
+  /** -10 (furious) to +10 (best friends). */
+  mood: number;
+  /** A trade deal with you. */
+  deal: boolean;
+  /** Things it remembers (newest last), as string keys. */
+  notes: { turn: number; key: string }[];
+  /** Last turn it warned you about soldiers in its land. */
+  warned: number;
+  /** Last turn it offered or was asked for peace or a deal (it waits a while before the next). */
+  asked: number;
 }
 
 export interface City {
@@ -44,10 +63,14 @@ export interface City {
   founded: number;
   capital: boolean;
   blds: BuildingKind[];
+  /** The people that founded it (a capital stays the capital of its founders' people, for conquest). */
+  orig: number;
 }
 
 export interface GameState {
-  v: 2;
+  v: 3;
+  /** The random generator's state (fights and the rivals' choices), saved with the game. */
+  rng: number;
   seed: number;
   w: number;
   h: number;

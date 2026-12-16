@@ -156,12 +156,15 @@ describe('saves', () => {
     const { s } = fresh();
     const old = JSON.parse(JSON.stringify(s));
     old.v = 1;
+    delete old.rng;
     for (const t of old.tiles) { delete t.imp; delete t.road; }
-    for (const p of old.players) { delete p.known; delete p.research; delete p.ideas; }
-    for (const c of old.cities) delete c.blds;
+    for (const p of old.players) { delete p.known; delete p.research; delete p.ideas; delete p.dip; }
+    for (const c of old.cities) { delete c.blds; delete c.orig; }
     for (const u of old.units) delete u.job;
     const m = migrate(old)!;
-    expect(m.v).toBe(2);
+    expect(m.v).toBe(3);
+    expect(m.players[1].dip?.war).toBe(false);
+    expect(m.cities.every((c) => c.orig === c.owner)).toBe(true);
     expect(m.players[0].known).toEqual(['gathering']);
     expect(m.cities[0].blds).toEqual([]);
     expect(endTurn(m)).toBeTruthy();

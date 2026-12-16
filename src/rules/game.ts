@@ -1,9 +1,12 @@
-// The rules of a turn: moving, seeing, founding cities, growing, building, research, and Gardener work.
-// No graphics here.
+// The rules of a turn: moving, seeing, founding cities, growing, building, research, Gardener work, and taking
+// cities. No graphics here. The rivals' thinking is in ai.ts; fights in combat.ts; peace and war in diplomacy.ts.
 
 import { generate } from './mapgen';
 import { neighbors, tileDist, within } from './hex';
+import { landOwners } from './borders';
 import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
+import { isFighter, sendHome, type Fight } from './combat';
+import { atWar, deals, newStance } from './diplomacy';
 import type { BuildId, City, GameState, Player } from './state';
 import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
@@ -37,22 +40,27 @@ export const EAT = 2;
 export function newGame(seed: number, me: { leader: string; color: number }): GameState {
   const world = generate(seed);
   const s: GameState = {
-    v: 2, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
+    v: 3, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
   };
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
     ({ id, people, leader, color, human, seen: new Array(n).fill(0), nextName: 0, alive: true, known: ['gathering'], research: null, ideas: 0 });
   s.players.push(player(0, 'The Bean Folk', me.leader || 'You', me.color, true));
-  RIVALS.forEach((rv, k) => s.players.push(player(k + 1, rv.people, rv.leader, rv.color, false)));
+  RIVALS.forEach((rv, k) => s.players.push({ ...player(k + 1, rv.people, rv.leader, rv.color, false), dip: newStance(1) }));
 
-  // you start with a seeder, a scout and a stick-bean; the rivals (no thinking yet in the early build) start
-  // with their first city
+  // you start with a seeder, a scout and a stick-bean; the rivals start with their first city, a stick-bean
+  // guarding it, and a scout
   const home = world.starts[0];
   addUnit(s, 0, 'seeder', home);
   const near = neighbors(home, s.w, s.h).filter((j) => canStand(s, j));
   addUnit(s, 0, 'scout', near[0] ?? home);
   addUnit(s, 0, 'stick', home);
-  for (let k = 1; k < s.players.length; k++) foundCityAt(s, k, world.starts[k]);
+  for (let k = 1; k < s.players.length; k++) {
+    foundCityAt(s, k, world.starts[k]);
+    addUnit(s, k, 'stick', world.starts[k]).fortified = true;
+    const out = neighbors(world.starts[k], s.w, s.h).filter((j) => canStand(s, j));
+    addUnit(s, k, 'scout', out[0] ?? world.starts[k]);
+  }
   for (const u of s.units) reveal(s, u.owner, u.at, UNITS[u.kind].sight + 1);
   return s;
 }
@@ -73,13 +81,19 @@ export function canStand(s: GameState, i: number): boolean {
   return d.land && d.move > 0;
 }
 
-/** Can this unit step into tile i (ignoring moves left)? */
+/**
+ * Can this unit step into tile i (ignoring moves left)? Not onto another people's fighters (that is a fight), and
+ * not into another people's city, except a fighter at war: onto units that never fight (they run home) and into
+ * an empty city (it is taken).
+ */
 export function canEnter(s: GameState, u: Unit, i: number): boolean {
   if (!canStand(s, i)) return false;
-  // not into another people's units or cities (no fighting in the early build)
-  if (s.units.some((o) => o.at === i && o.owner !== u.owner)) return false;
+  const others = s.units.filter((o) => o.at === i && o.owner !== u.owner);
   const c = cityAt(s, i);
-  return !c || c.owner === u.owner;
+  if (!others.length && (!c || c.owner === u.owner)) return true;
+  const owner = others[0]?.owner ?? c!.owner;
+  if (!isFighter(u) || !atWar(s, u.owner, owner)) return false;
+  return others.every((o) => !isFighter(o));
 }
 
 /** A road, or a city (cities count as roads). */
@@ -164,10 +178,19 @@ export function reachable(s: GameState, u: Unit): number[] {
   return [...best.keys()];
 }
 
-/** One step to a neighbouring tile. Returns false when it cannot go. */
-export function step(s: GameState, u: Unit, to: number): boolean {
+/**
+ * One step to a neighbouring tile. Returns false when it cannot go. Units that never fight run home from a fighter at
+ * war, and an empty city at war is taken (events go to `ev`).
+ */
+export function step(s: GameState, u: Unit, to: number, ev: TurnEvent[] = []): boolean {
   if (u.moves <= 1e-6 || !neighbors(u.at, s.w, s.h).includes(to) || !canEnter(s, u, to)) return false;
   const cost = moveCost(s, u.at, to);
+  for (const o of s.units.filter((x) => x.at === to && x.owner !== u.owner)) {
+    const home = sendHome(s, o, cityAt(s, to)?.id ?? -1);
+    ev.push({ kind: 'sentHome', city: -1, owner: o.owner, unit: o.kind, at: to, other: u.owner, gone: !home });
+  }
+  const c = cityAt(s, to);
+  if (c && c.owner !== u.owner) takeCity(s, c, u.owner, ev);
   u.at = to;
   u.moves = Math.max(0, u.moves - cost);
   if (u.moves < 1e-6) u.moves = 0;
@@ -200,7 +223,37 @@ export function foundProblem(s: GameState, u: Unit): string | null {
   if (u.kind !== 'seeder') return 'notSeeder';
   if (!canStand(s, u.at)) return 'badGround';
   if (s.cities.some((c) => tileDist(c.at, u.at, s.w) < CITY_GAP)) return 'tooClose';
+  const land = landOwners(s)[u.at];
+  if (land >= 0 && land !== u.owner) return 'theirLand';
   return null;
+}
+
+/** A city changes hands: it loses one person (not below 1), its walls, and what it was building. */
+export function takeCity(s: GameState, c: City, by: number, ev: TurnEvent[] = []): void {
+  const from = c.owner;
+  c.owner = by;
+  c.size = Math.max(1, c.size - 1);
+  c.food = 0;
+  c.work = 0;
+  c.build = null;
+  c.blds = c.blds.filter((b) => b !== 'walls');
+  reveal(s, by, c.at, 2);
+  ev.push({ kind: 'captured', city: c.id, owner: by, other: from });
+  updateAlive(s, ev);
+}
+
+/** Peoples with no city and no seeder are out of the game. */
+export function updateAlive(s: GameState, ev: TurnEvent[] = []): void {
+  for (const p of s.players) {
+    const alive = s.cities.some((c) => c.owner === p.id) || s.units.some((u) => u.owner === p.id && u.kind === 'seeder');
+    if (p.alive && !alive) {
+      // its last units go with it
+      s.units = s.units.filter((u) => u.owner !== p.id);
+      if (p.dip) p.dip.war = false;
+      ev.push({ kind: 'gone', city: -1, owner: p.id });
+    }
+    p.alive = alive;
+  }
 }
 
 export function foundCity(s: GameState, u: Unit): City | null {
@@ -216,7 +269,7 @@ function foundCityAt(s: GameState, owner: number, at: number): City {
   p.nextName++;
   const city: City = {
     id: s.nextId++, owner, name, at, size: 1, food: 0, work: 0,
-    build: owner === 0 ? 'stick' : null, founded: s.turn, capital: !s.cities.some((c) => c.owner === owner), blds: [],
+    build: owner === 0 ? 'stick' : null, founded: s.turn, capital: !s.cities.some((c) => c.orig === owner), blds: [], orig: owner,
   };
   s.cities.push(city);
   reveal(s, owner, at, 2);
@@ -256,15 +309,16 @@ function centerYield(s: GameState, c: City): Yield {
  * The tiles a city works (its people pick the best free ones: food first) and what the city makes in all, with its
  * buildings. A tile is free when no other city works it; cities founded earlier pick first.
  */
-export function cityWork(s: GameState, c: City): { tiles: number[]; total: Yield } {
+export function cityWork(s: GameState, c: City, land = landOwners(s)): { tiles: number[]; total: Yield } {
   const taken = new Set<number>();
   for (const o of s.cities) {
     if (o === c) continue;
     taken.add(o.at);
-    if (o.founded < c.founded || (o.founded === c.founded && o.id < c.id)) for (const t of pickTiles(s, o, taken)) taken.add(t);
+    if (o.founded < c.founded || (o.founded === c.founded && o.id < c.id)) for (const t of pickTiles(s, o, taken, land)) taken.add(t);
   }
-  const tiles = pickTiles(s, c, taken);
+  const tiles = pickTiles(s, c, taken, land);
   const total = centerYield(s, c);
+  total.ideas += tradeIdeas(s, c);
   for (const t of tiles) {
     const y = cityTileYield(s, c.owner, t);
     total.food += y.food;
@@ -284,8 +338,17 @@ export function cityWork(s: GameState, c: City): { tiles: number[]; total: Yield
   return { tiles, total };
 }
 
-function pickTiles(s: GameState, c: City, taken: Set<number>): number[] {
-  const cands = within(c.at, cityRadius(c.size), s.w, s.h).filter((t) => t !== c.at && !taken.has(t) && !cityAt(s, t));
+/** Ideas a city gets from trade deals: one per deal, for a city by the water or with a road next to it. */
+export function tradeIdeas(s: GameState, c: City): number {
+  const n = deals(s, c.owner);
+  if (!n) return 0;
+  const open = neighbors(c.at, s.w, s.h).some((j) => !TERRAIN[s.tiles[j].t].land || s.tiles[j].road);
+  return open ? n : 0;
+}
+
+function pickTiles(s: GameState, c: City, taken: Set<number>, land: Int32Array): number[] {
+  const cands = within(c.at, cityRadius(c.size), s.w, s.h)
+    .filter((t) => t !== c.at && !taken.has(t) && !cityAt(s, t) && (land[t] < 0 || land[t] === c.owner));
   const score = (t: number) => {
     const y = cityTileYield(s, c.owner, t);
     return y.food * 3 + y.work * 2 + y.ideas * 2;
@@ -327,7 +390,8 @@ export function buildOptions(s: GameState, c: City): BuildId[] {
 
 /** Ideas a people makes each turn. */
 export function ideasPerTurn(s: GameState, player: number): number {
-  return s.cities.filter((c) => c.owner === player).reduce((n, c) => n + cityWork(s, c).total.ideas, 0);
+  const land = landOwners(s);
+  return s.cities.filter((c) => c.owner === player).reduce((n, c) => n + cityWork(s, c, land).total.ideas, 0);
 }
 
 /** Turns until the current research is done. */
@@ -400,7 +464,9 @@ function finishJob(s: GameState, u: Unit, job: Job): TurnEvent {
 // ---------------------------------------------------------------- the turn
 
 export interface TurnEvent {
-  kind: 'grew' | 'starved' | 'built' | 'needSize' | 'learned' | 'jobDone' | 'idle';
+  kind:
+    | 'grew' | 'starved' | 'built' | 'needSize' | 'learned' | 'jobDone' | 'idle'
+    | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -408,6 +474,11 @@ export interface TurnEvent {
   owner?: number;
   at?: number;
   job?: Job;
+  /** The other people involved (who took a city, who chased a unit home, who declared war). */
+  other?: number;
+  fight?: Fight;
+  /** A unit sent home had no home to go to. */
+  gone?: boolean;
 }
 
 /** Ends the turn for everyone: work goes on, cities grow and build, research moves, units get their moves back. */
@@ -423,8 +494,9 @@ export function endTurn(s: GameState): TurnEvent[] {
     }
   }
   const ideas = new Map<number, number>();
+  const land = landOwners(s);
   for (const c of [...s.cities]) {
-    const { total } = cityWork(s, c);
+    const { total } = cityWork(s, c, land);
     ideas.set(c.owner, (ideas.get(c.owner) ?? 0) + total.ideas);
     c.food += total.food - c.size * EAT;
     const need = needFor(s, c);
@@ -478,9 +550,11 @@ export function endTurn(s: GameState): TurnEvent[] {
   for (const u of s.units) {
     u.moves = u.job ? 0 : maxMoves(s, u);
     u.skip = false;
-    if (u.hp < 10) u.hp = Math.min(10, u.hp + (u.fortified ? 2 : 1));
+    // healing: fastest at home
+    const home = cityAt(s, u.at)?.owner === u.owner;
+    if (u.hp < 10) u.hp = Math.min(10, u.hp + (home ? 3 : u.fortified ? 2 : 1));
   }
-  for (const p of s.players) p.alive = s.cities.some((c) => c.owner === p.id) || s.units.some((u) => u.owner === p.id && u.kind === 'seeder');
+  updateAlive(s, ev);
   s.turn++;
   return ev;
 }
@@ -496,13 +570,13 @@ export function idleCities(s: GameState, player = 0): City[] {
 }
 
 /** Walks a unit toward its goal as far as its moves go. Returns the tiles stepped on. */
-export function walkToGoal(s: GameState, u: Unit): number[] {
+export function walkToGoal(s: GameState, u: Unit, ev: TurnEvent[] = []): number[] {
   const out: number[] = [];
   while (u.goal >= 0 && u.moves > 1e-6) {
     if (u.at === u.goal) { u.goal = -1; break; }
     const path = findPath(s, u, u.goal);
     if (!path) { u.goal = -1; break; }
-    if (!step(s, u, path[0])) break;
+    if (!step(s, u, path[0], ev)) break;
     out.push(u.at);
   }
   if (u.at === u.goal) u.goal = -1;
@@ -536,5 +610,11 @@ export function migrate(raw: unknown): GameState | null {
     for (const u of s.units) u.job ??= null;
     (s as { v: number }).v = 2;
   }
-  return s.v === 2 ? s : null;
+  if ((s.v as number) === 2) {
+    s.rng = (s.seed ^ 0x5bd1e995) >>> 0;
+    for (const c of s.cities) c.orig ??= c.owner;
+    for (const p of s.players) if (!p.human) p.dip ??= newStance(s.turn);
+    (s as { v: number }).v = 3;
+  }
+  return s.v === 3 ? s : null;
 }
