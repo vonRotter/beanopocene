@@ -1,7 +1,12 @@
 // The whole game in one plain object: it is saved as JSON and loaded back as is.
 
+import type { BuildingKind } from './buildings';
+import type { TechId } from './techs';
 import type { Tile } from './terrain';
 import type { Unit, UnitKind } from './units';
+
+/** What a city can build: a unit or a building. */
+export type BuildId = UnitKind | BuildingKind;
 
 export interface Player {
   id: number;
@@ -18,6 +23,11 @@ export interface Player {
   nextName: number;
   /** Still in the game (has a city or a seeder). */
   alive: boolean;
+  known: TechId[];
+  /** The tech being researched, or null. */
+  research: TechId | null;
+  /** Ideas stored toward it. */
+  ideas: number;
 }
 
 export interface City {
@@ -30,13 +40,14 @@ export interface City {
   food: number;
   /** Work stored toward what is being built. */
   work: number;
-  build: UnitKind | null;
+  build: BuildId | null;
   founded: number;
   capital: boolean;
+  blds: BuildingKind[];
 }
 
 export interface GameState {
-  v: 1;
+  v: 2;
   seed: number;
   w: number;
   h: number;

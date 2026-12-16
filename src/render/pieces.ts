@@ -26,6 +26,8 @@ export class UnitView {
   /** Hop animation along tiles. */
   private hops: { from: THREE.Vector3; to: THREE.Vector3; t: number }[] = [];
   private phase = Math.random() * 6;
+  /** How high the bean sits (riding a machine). */
+  private lift = 0;
   readonly base: THREE.Mesh;
 
   constructor(readonly id: number, readonly kind: UnitKind, color: number) {
@@ -70,9 +72,50 @@ export class UnitView {
       this.body.add(lid);
       this.body.add(mesh(geo('knob', () => new THREE.SphereGeometry(0.02, 6, 5)), toon(0x8a8e96), -0.16, 0.2, 0.1));
     } else if (kind === 'gardener') {
+      // a straw hat and a hoe
+      this.body.add(mesh(BRIM(), toon(0xe8cf7a), 0, 0.42, 0));
+      this.body.add(mesh(geo('strawTop', () => new THREE.SphereGeometry(0.09, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)), toon(0xe0c46a), 0, 0.43, 0));
       const s = mesh(STICK(), wood, 0.16, 0.24, 0.04);
       this.body.add(s);
-      this.body.add(mesh(geo('hoe', () => new THREE.BoxGeometry(0.09, 0.02, 0.05)), toon(0x9aa0a8), 0.16, 0.45, 0.06));
+      this.body.add(mesh(geo('hoe', () => new THREE.BoxGeometry(0.1, 0.02, 0.06)), toon(0x9aa0a8), 0.16, 0.45, 0.07));
+    } else if (kind === 'slinger') {
+      // a headband and a sling with a stone
+      const band = mesh(geo('band', () => new THREE.TorusGeometry(0.135, 0.018, 6, 18)), toon(0xd94c3c), 0, 0.38, 0);
+      band.rotation.x = Math.PI / 2;
+      this.body.add(band);
+      const sl = mesh(geo('sling', () => new THREE.CylinderGeometry(0.008, 0.008, 0.26, 4)), toon(0x8a6a4a), 0.17, 0.3, 0.05);
+      sl.rotation.z = 0.6;
+      this.body.add(sl, mesh(geo('pebble', () => new THREE.SphereGeometry(0.03, 6, 5)), toon(0x8f8a86), 0.25, 0.4, 0.05));
+    } else if (kind === 'guard' || kind === 'rifle') {
+      // a helmet (bronze, or a soft cap for the rifle bean), and a big shield or a long rifle
+      const bronze = kind === 'guard';
+      this.body.add(mesh(geo('helm', () => new THREE.SphereGeometry(0.145, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2.2)), toon(bronze ? 0xc8893a : 0x4f6a3a), 0, 0.37, 0));
+      if (bronze) {
+        this.body.add(mesh(geo('crest', () => new THREE.BoxGeometry(0.02, 0.07, 0.18)), toon(0xd94c3c), 0, 0.5, 0));
+        const sh = mesh(geo('bigShield', () => new THREE.CylinderGeometry(0.12, 0.12, 0.03, 18)), toon(0xc8893a), -0.16, 0.22, 0.1);
+        sh.rotation.set(Math.PI / 2, 0, 0.4);
+        this.body.add(sh);
+        const sp = mesh(geo('spear', () => new THREE.CylinderGeometry(0.012, 0.012, 0.6, 5)), wood, 0.17, 0.3, 0.04);
+        this.body.add(sp, mesh(geo('spearTip', () => new THREE.ConeGeometry(0.03, 0.08, 6)), toon(0xc8893a), 0.17, 0.64, 0.04));
+      } else {
+        const r = mesh(geo('rifle', () => new THREE.CylinderGeometry(0.014, 0.018, 0.5, 6)), toon(0x5a4030), 0.15, 0.28, 0.08);
+        r.rotation.z = -0.25;
+        this.body.add(r);
+      }
+    } else if (kind === 'crawler' || kind === 'rover') {
+      // the bean rides a machine: a smoky steam crawler on treads, or a sleek spark rover with a glowing light
+      const steam = kind === 'crawler';
+      const hull = mesh(geo(steam ? 'crawlHull' : 'roverHull', () => (steam ? new THREE.BoxGeometry(0.42, 0.14, 0.5) : new THREE.CapsuleGeometry(0.13, 0.28, 4, 12).rotateX(Math.PI / 2))), toon(steam ? 0x6a6a72 : 0xf2f4f8), 0, 0.1, 0);
+      this.group.add(hull);
+      for (const sx of [-1, 1]) {
+        const tr = mesh(geo(steam ? 'tread' : 'wheel', () => (steam ? new THREE.CapsuleGeometry(0.06, 0.36, 4, 8).rotateX(Math.PI / 2) : new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12).rotateZ(Math.PI / 2))), toon(0x2b2430), sx * 0.22, 0.06, 0);
+        this.group.add(tr);
+        if (!steam) this.group.add(mesh(geo('wheel', () => new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12).rotateZ(Math.PI / 2)), toon(0x2b2430), sx * 0.2, 0.06, 0.2), mesh(geo('wheel', () => new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12).rotateZ(Math.PI / 2)), toon(0x2b2430), sx * 0.2, 0.06, -0.2));
+      }
+      if (steam) this.group.add(mesh(geo('chimney', () => new THREE.CylinderGeometry(0.04, 0.05, 0.22, 8)), toon(0x3a3a40), 0.12, 0.28, -0.18));
+      else this.group.add(mesh(geo('lamp', () => new THREE.SphereGeometry(0.04, 8, 6)), toon(0x7ae0ff, { emissive: 0x2a7090 }), 0, 0.14, 0.3));
+      this.body.scale.setScalar(0.75);
+      this.lift = 0.12;
     }
   }
 
@@ -109,8 +152,9 @@ export class UnitView {
       this.body.rotation.y *= Math.max(0, 1 - dt * 6);
     }
     const bob = selected ? Math.abs(Math.sin(time * 6 + this.phase)) * 0.07 : Math.sin(time * 2 + this.phase) * 0.012;
-    this.body.position.y = h ? 0 : bob;
-    this.body.scale.set(1, 1 + (selected && !h ? Math.sin(time * 12) * 0.02 : 0), 1);
+    this.body.position.y = this.lift + (h ? 0 : bob);
+    const k = this.lift ? 0.75 : 1;
+    this.body.scale.set(k, k * (1 + (selected && !h ? Math.sin(time * 12) * 0.02 : 0)), k);
   }
 }
 

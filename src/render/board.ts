@@ -67,6 +67,10 @@ const ROCK = () => geo('rock', () => new THREE.DodecahedronGeometry(0.1, 0));
 const CACTUS = () => geo('cactus', () => new THREE.CapsuleGeometry(0.045, 0.2, 4, 8).translate(0, 0.14, 0));
 const FISH = () => geo('fish', () => new THREE.SphereGeometry(0.07, 8, 6).scale(1.8, 0.7, 0.8));
 const RIVER = () => geo('riverBox', () => new THREE.BoxGeometry(1, 0.03, 1));
+const ROW = () => geo('cropRow', () => new THREE.BoxGeometry(0.95, 0.07, 0.11));
+const MOUND = () => geo('mound', () => new THREE.SphereGeometry(0.26, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2));
+const ADIT = () => geo('adit', () => new THREE.BoxGeometry(0.16, 0.16, 0.05));
+const BEAM = () => geo('beam', () => new THREE.BoxGeometry(0.035, 0.2, 0.035));
 const RIVER_JOINT = () => geo('riverJoint', () => new THREE.CylinderGeometry(0.5, 0.5, 0.03, 12));
 const CLOUD = () => geo('cloud', () => {
   const parts = [
@@ -137,6 +141,7 @@ export class Board {
 
     this.decorate(r);
     this.rivers();
+    this.roads();
 
     // the sea: see-through, so the shallows show their lighter floor
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(this.width + 80, this.depth + 80).rotateX(-Math.PI / 2), toon(0x3aa6e0, { transparent: true, opacity: 0.6 }));
@@ -188,6 +193,7 @@ export class Board {
     const tufts = new Scatter(TUFT(), 0x6fbf4f), flowers = new Scatter(FLOWER(), 0xffffff), reeds = new Scatter(REED(), 0x8a9f4a);
     const puddles = new Scatter(PUDDLE(), 0x5ab8d8), rocks = new Scatter(ROCK(), 0x8f8a86), cacti = new Scatter(CACTUS(), 0x5d9e4a);
     const fish = new Scatter(FISH(), 0xff8c42);
+    const rows = new Scatter(ROW(), 0xb7d84a), mounds = new Scatter(MOUND(), 0x8a7a66), adits = new Scatter(ADIT(), 0x2b2430), beams = new Scatter(BEAM(), 0x8a5a32);
     const FLOWERS = [0xff5d73, 0xffc93c, 0xffffff, 0x9b5de5, 0x4cc9f0];
     const jitter = (k = 0.5) => [(r() - 0.5) * 2 * k, (r() - 0.5) * 2 * k] as const;
 
@@ -197,7 +203,15 @@ export class Board {
         const [dx, dz] = jitter(k);
         return [p.x + dx, p.z + dz] as const;
       };
-      switch (t.t) {
+      if (t.imp === 'farm') {
+        // crop rows across the tile, in alternating greens and golds
+        const rot = (i % 3) * (Math.PI / 3);
+        for (let k = -2; k <= 2; k++) {
+          const ox = Math.cos(rot) * 0, oz = k * 0.22;
+          const x = p.x + ox * Math.cos(rot) - oz * Math.sin(rot), z = p.z + ox * Math.sin(rot) + oz * Math.cos(rot);
+          rows.add(i, x, y + 0.035, z, new THREE.Vector3(Math.abs(k) === 2 ? 0.6 : 1, 1, 1), -rot, k % 2 ? 0xe0c24a : 0x9ccf4a);
+        }
+      } else switch (t.t) {
         case 'forest': {
           const n = 4 + Math.floor(r() * 3);
           for (let k = 0; k < n; k++) {
@@ -253,6 +267,14 @@ export class Board {
         default:
           break;
       }
+      if (t.imp === 'mine') {
+        // a little spoil heap with a timbered way in
+        mounds.add(i, p.x + 0.2, y - 0.02, p.z + 0.12, new THREE.Vector3(1, 0.8, 0.9));
+        adits.add(i, p.x + 0.2, y + 0.08, p.z + 0.36);
+        beams.add(i, p.x + 0.1, y + 0.1, p.z + 0.37);
+        beams.add(i, p.x + 0.3, y + 0.1, p.z + 0.37);
+        beams.add(i, p.x + 0.2, y + 0.2, p.z + 0.37, new THREE.Vector3(1, 1.3, 1), 0, undefined, Math.PI / 2);
+      }
       // bonuses, so they can be spotted from afar
       if (t.bonus === 'berries') {
         const [x, z] = spot(0.35);
@@ -266,7 +288,8 @@ export class Board {
         for (let k = 0; k < 2; k++) fish.add(i, ...withY(spot(0.35), 0.02), 1, r() * 6);
       }
     });
-    for (const sc of [crowns, trunks, pines, peaks, caps, bumps, tufts, flowers, reeds, cacti, rocks, fish]) sc.build(this.group);
+    for (const sc of [crowns, trunks, pines, peaks, caps, bumps, tufts, flowers, reeds, cacti, rocks, fish, mounds, adits, beams]) sc.build(this.group);
+    rows.build(this.group, false);
     puddles.build(this.group, false);
   }
 
@@ -288,6 +311,26 @@ export class Board {
       for (const e of ends) {
         const dx = e.x - p.x, dz = e.z - p.z, len = Math.hypot(dx, dz);
         segs.add(i, (p.x + e.x) / 2, y, (p.z + e.z) / 2, new THREE.Vector3(0.22, 1, len + 0.04), Math.atan2(dx, dz));
+      }
+    });
+    segs.build(this.group, false);
+    joints.build(this.group, false);
+  }
+
+  /** Dirt roads: from each road tile (or city) half-way to every neighbour that has one too. */
+  private roads(): void {
+    const { w, h, tiles } = this.s;
+    const road = (i: number) => tiles[i].road || this.s.cities.some((c) => c.at === i);
+    const segs = new Scatter(RIVER(), 0xc9a46a), joints = new Scatter(RIVER_JOINT(), 0xc9a46a);
+    tiles.forEach((t, i) => {
+      if (!road(i)) return;
+      const p = center(i, w), y = this.tops[i] + 0.008;
+      if (t.road) joints.add(i, p.x, y, p.z, new THREE.Vector3(0.2, 1, 0.2));
+      for (const j of neighbors(i, w, h)) {
+        if (!road(j)) continue;
+        const q = center(j, w), ex = (p.x + q.x) / 2, ez = (p.z + q.z) / 2;
+        const dx = ex - p.x, dz = ez - p.z, len = Math.hypot(dx, dz);
+        segs.add(i, (p.x + ex) / 2, y, (p.z + ez) / 2, new THREE.Vector3(0.17, 1, len + 0.03), Math.atan2(dx, dz));
       }
     });
     segs.build(this.group, false);

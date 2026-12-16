@@ -78,7 +78,7 @@ function attempt(seed: number, w: number, h: number, peoples: number): World | n
     else if (m > soggy) t = 'forest';
     else if (m < dry && lat < 0.7) t = 'desert';
     else t = m > (dry + soggy) / 2 ? 'meadow' : 'plains';
-    tiles.push({ t, river: false, down: -1, bonus: null, elev: Math.max(0, Math.min(1, (e - sea) / Math.max(0.001, sorted[0] - sea))) });
+    tiles.push({ t, river: false, down: -1, bonus: null, imp: null, road: false, elev: Math.max(0, Math.min(1, (e - sea) / Math.max(0.001, sorted[0] - sea))) });
   }
   // water next to land is coast
   for (let i = 0; i < n; i++) {

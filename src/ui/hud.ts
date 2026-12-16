@@ -42,6 +42,11 @@ export class Hud {
     while (this.toasts.children.length > 4) this.toasts.firstElementChild!.remove();
   }
 
+  /** The menu's element, for binding a card's own buttons. */
+  get menuRoot(): HTMLElement {
+    return this.menuEl;
+  }
+
   get menuOpen(): boolean {
     return !this.menuEl.hidden;
   }

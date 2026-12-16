@@ -5,14 +5,17 @@ import * as THREE from 'three';
 import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch';
 import { Board } from './render/board';
 import { CityView, UnitView } from './render/pieces';
+import type { BuildingKind } from './rules/buildings';
 import {
-  cityAt, cityWork, endTurn, findPath, foundCity, foundProblem, growNeed, met, newGame, pathTurns, reachable, surplus, turnsToBuild,
-  turnsToGrow, unitsAt, waiting, walkToGoal, type TurnEvent,
+  buildCost, buildOptions, cityAt, cityWork, endTurn, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
+  maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
+  unitsAt, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
-import { center, tileAt } from './rules/hex';
-import type { City, GameState } from './rules/state';
+import { center, neighbors, tileAt } from './rules/hex';
+import type { BuildId, City, GameState } from './rules/state';
+import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
-import { BUILDABLE, UNITS, type Unit, type UnitKind } from './rules/units';
+import { UNITS, type Unit } from './rules/units';
 import { t, yieldText, type StringKey } from './strings';
 import { css, Hud } from './ui/hud';
 
@@ -120,8 +123,7 @@ export class Game {
     const raw = storeGet(SAVE);
     if (!raw) return null;
     try {
-      const s = JSON.parse(raw) as GameState;
-      return s?.v === 1 && Array.isArray(s.tiles) ? s : null;
+      return migrate(JSON.parse(raw));
     } catch {
       return null;
     }
@@ -232,7 +234,7 @@ export class Game {
       v.setSize(c.size);
       v.group.visible = !!seen[c.at];
       const tag = this.cityTags.get(c.id)!;
-      const build = c.owner === 0 && c.build ? `<span class="tb">${t(`unit.${c.build}` as StringKey)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : '';
+      const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
       tag.innerHTML = `<span class="sz" style="background:${css(s.players[c.owner].color)}">${c.size}</span><span class="nm">${c.name}</span>${build}`;
       tag.classList.toggle('mine', c.owner === 0);
     }
@@ -354,6 +356,8 @@ export class Game {
       return;
     }
     const c = foundCity(s, u)!;
+    // a city joins the roads next to it
+    if (neighbors(c.at, s.w, s.h).some((i) => s.tiles[i].road)) this.rebuildBoard();
     this.sync();
     this.afterMoves();
     this.hud.toast(t('toast.founded', { name: c.name }), 4);
@@ -363,7 +367,7 @@ export class Game {
 
   private fortify(): void {
     const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
-    if (!u) return;
+    if (!u || u.job) return;
     u.fortified = !u.fortified;
     u.goal = -1;
     if (u.fortified) this.nextUnit();
@@ -372,7 +376,7 @@ export class Game {
 
   private wait(): void {
     const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
-    if (!u) return;
+    if (!u || u.job) return;
     u.skip = true;
     this.nextUnit();
   }
@@ -394,9 +398,25 @@ export class Game {
     this.selectUnit(next);
   }
 
+  /** What the big button does now, in order: choose research, give an idle city a build, next unit, end the turn. */
+  private nextNeed(): { kind: 'research' } | { kind: 'city'; city: City } | { kind: 'unit'; n: number } | { kind: 'end' } {
+    const s = this.s!, me = s.players[0];
+    const hasCity = s.cities.some((c) => c.owner === 0);
+    if (hasCity && !me.research && available(me.known).length) return { kind: 'research' };
+    const idle = idleCities(s)[0];
+    if (idle) return { kind: 'city', city: idle };
+    const n = waiting(s).length;
+    return n ? { kind: 'unit', n } : { kind: 'end' };
+  }
+
   private endOrNext(): void {
     if (!this.s || this.demo || this.hud.menuOpen) return;
-    if (waiting(this.s).length) this.nextUnit();
+    const need = this.nextNeed();
+    if (need.kind === 'research') this.showResearch();
+    else if (need.kind === 'city') {
+      this.lookAt(need.city.at);
+      this.selectCity(need.city);
+    } else if (need.kind === 'unit') this.nextUnit();
     else this.doEndTurn();
   }
 
@@ -404,6 +424,8 @@ export class Game {
     const s = this.s!;
     this.pending = null;
     const ev = endTurn(s);
+    // a farm, mine, road, or cleared forest changes the board
+    if (ev.some((e) => e.kind === 'jobDone')) this.rebuildBoard();
     this.sync();
     for (const e of ev) this.event(e);
     // units with somewhere to go walk on
@@ -418,28 +440,141 @@ export class Game {
     const next = waiting(s).sort((a, b) => a.id - b.id)[0];
     if (next) this.selectUnit(next);
     else this.clearSel();
+    if (ev.some((e) => e.kind === 'learned' && e.owner === 0) && !s.players[0].research && available(s.players[0].known).length) {
+      this.hud.toast(t('toast.chooseResearch'), 4);
+      this.showResearch();
+    }
+  }
+
+  /** Rebuilds the board (after tiles changed), keeping the camera where it is. */
+  private rebuildBoard(): void {
+    const s = this.s!;
+    if (this.board) this.scene.remove(this.board.group);
+    this.board = new Board(s);
+    this.scene.add(this.board.group);
+    this.board.setSeen(s.players[0].seen, true);
   }
 
   private event(e: TurnEvent): void {
-    const s = this.s!, c = s.cities.find((x) => x.id === e.city);
+    const s = this.s!;
+    if (e.kind === 'learned') {
+      if (e.owner !== 0 || !e.tech) return;
+      const tech = t(`tech.${e.tech}` as StringKey), list = this.opensText(e.tech);
+      this.hud.toast(list ? t('toast.learnedOpens', { tech, list }) : t('toast.learned', { tech }), 6);
+      return;
+    }
+    if (e.kind === 'jobDone') {
+      if (e.owner !== 0 || !e.job) return;
+      const c = s.cities.find((x) => x.id === e.city);
+      this.hud.toast(c && e.job === 'clear' ? t('jobDone.chop', { name: c.name, n: 10 }) : t(`jobDone.${e.job}` as StringKey));
+      return;
+    }
+    const c = s.cities.find((x) => x.id === e.city);
     if (!c || c.owner !== 0) return;
     const unit = e.unit ? t(`unit.${e.unit}` as StringKey) : '';
+    const building = e.building ? t(`bld.${e.building}` as StringKey) : '';
     if (e.kind === 'grew') this.hud.toast(t('toast.grew', { name: c.name, size: c.size }));
     else if (e.kind === 'starved') this.hud.toast(t('toast.starved', { name: c.name }));
+    else if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
     else if (e.kind === 'built') this.hud.toast(t('toast.built', { name: c.name, unit }));
     else if (e.kind === 'needSize') this.hud.toast(t('toast.needSize', { name: c.name, unit }));
   }
 
-  private setBuild(c: City, kind: UnitKind): void {
-    c.build = kind;
+  private setBuild(c: City, id: BuildId): void {
+    c.build = id;
     this.sync();
     this.refresh();
+    this.save();
+  }
+
+  private doJob(job: Job): void {
+    const s = this.s!, u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
+    if (!u) return;
+    const why = jobProblem(s, u, job);
+    if (why) {
+      this.hud.toast(t(`why.${why}` as StringKey), 3);
+      return;
+    }
+    startJob(s, u, job);
+    this.save();
+    this.nextUnit();
+  }
+
+  private stopJob(): void {
+    const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
+    if (!u?.job) return;
+    // the work done so far is lost; the unit acts again next turn
+    u.job = null;
+    this.save();
+    this.refresh();
+  }
+
+  // ================================================================ research
+
+  /** The tech picker: three ages side by side, each tech a card. */
+  private showResearch(): void {
+    const s = this.s;
+    if (!s || this.demo) return;
+    const me = s.players[0], open = available(me.known), per = ideasPerTurn(s, 0);
+    const cols = AGES.map((age) => {
+      const cards = TECH_IDS.filter((id) => TECHS[id].age === age && TECHS[id].cost > 0).map((id) => {
+        const d = TECHS[id];
+        const known = me.known.includes(id), now = me.research === id, can = open.includes(id);
+        const state = known ? 'known' : now ? 'now' : can ? 'can' : 'locked';
+        let note: string;
+        if (known) note = t('research.known');
+        else if (now) note = `${t('research.now')} · ${this.turnsText(turnsToLearn(s, 0, id))}`;
+        else if (can) note = this.turnsText(turnsToLearn(s, 0, id));
+        else note = t('research.needs', { list: d.needs.filter((n) => !me.known.includes(n)).map((n) => t(`tech.${n}` as StringKey)).join(', ') });
+        const opens = this.opensText(id);
+        return `<button class="tech ${state}" data-tech="${id}" ${can || now ? '' : 'disabled'}>` +
+          `<b>${t(`tech.${id}` as StringKey)}</b><span class="note">${note}</span>` +
+          `<span class="ti">${t(`techInfo.${id}` as StringKey)}</span>` +
+          (opens ? `<span class="opens">${t('research.opens', { list: opens })}</span>` : '') + `</button>`;
+      }).join('');
+      return `<div class="age"><h3>${t(`age.${age}` as StringKey)}</h3>${cards}</div>`;
+    }).join('');
+    const back = () => { this.hud.closeMenu(); this.refresh(); };
+    this.hud.menu({
+      cls: 'research', title: t('research.title'),
+      html: `<p class="per">${per === 1 ? t('research.ideas1') : t('research.ideas', { n: per })}</p><div class="ages">${cols}</div>`,
+      items: [{ label: t('research.close'), act: back }], back,
+    });
+    this.hud.menuRoot.querySelectorAll<HTMLButtonElement>('[data-tech]').forEach((el) =>
+      el.addEventListener('click', () => {
+        if (setResearch(s, 0, el.dataset.tech as TechId)) {
+          this.save();
+          back();
+        }
+      }));
+    this.hud.menuRoot.querySelector<HTMLElement>('.tech.now, .tech.can')?.scrollIntoView({ block: 'nearest' });
   }
 
   // ================================================================ the HTML layer
 
   private turnsText(n: number): string {
     return n === Infinity ? t('city.never') : n === 1 ? t('city.turn1') : t('city.turns', { n });
+  }
+
+  private buildName(id: BuildId): string {
+    return isUnit(id) ? t(`unit.${id}` as StringKey) : t(`bld.${id}` as StringKey);
+  }
+
+  /** Moves left, in thirds when roads made them fractional (2⅔). */
+  private movesText(n: number): string {
+    const whole = Math.floor(n + 1e-6), third = Math.round((n - whole) * 3);
+    const frac = third === 1 ? '⅓' : third === 2 ? '⅔' : '';
+    return whole === 0 && frac ? frac : `${whole}${frac}`;
+  }
+
+  /** What a tech opens, as names. */
+  private opensText(id: TechId): string {
+    const d = TECHS[id];
+    return [
+      ...(d.units ?? []).map((k) => t(`unit.${k}` as StringKey)),
+      ...(d.buildings ?? []).map((k) => t(`bld.${k}` as StringKey)),
+      ...(d.jobs ?? []).map((k) => t(`job.${k}` as StringKey)),
+    ].join(', ');
   }
 
   /** Redraws the top bar, the panel, the markers, and the end-turn button. */
@@ -454,16 +589,22 @@ export class Game {
     }
     const me = s.players[0];
     const n = s.cities.filter((c) => c.owner === 0).length;
+    const research = !n ? '' : me.research
+      ? `<button class="research-chip" title="R">💡 ${t('research.chip', { tech: t(`tech.${me.research}` as StringKey), n: this.turnsText(turnsToLearn(s, 0)) })}</button>`
+      : available(me.known).length ? `<button class="research-chip ask" title="R">💡 ${t('research.choose')}</button>` : '';
     this.hud.top.innerHTML =
       `<span class="people"><b style="background:${css(me.color)}"></b>${me.people}${me.leader && me.leader !== 'You' ? ` · ${me.leader}` : ''}</span>` +
       `<span class="turn">${t('top.turn', { turn: s.turn })}</span>` +
-      `<span class="cities">${n === 1 ? t('top.city1') : t('top.cities', { n })}</span>` +
+      `<span class="cities">${n === 1 ? t('top.city1') : t('top.cities', { n })}</span>` + research +
       `<button class="menu-btn" title="Esc">☰</button>`;
     this.hud.top.querySelector('.menu-btn')!.addEventListener('click', () => this.pause());
+    this.hud.top.querySelector('.research-chip')?.addEventListener('click', () => this.showResearch());
 
-    const wait = waiting(s).length;
-    this.hud.endBtn.textContent = wait ? t('end.next', { n: wait }) : t('end.turn');
-    this.hud.endBtn.classList.toggle('ready', !wait);
+    const need = this.nextNeed();
+    this.hud.endBtn.textContent =
+      need.kind === 'research' ? t('end.research') : need.kind === 'city' ? t('end.city', { name: need.city.name }) : need.kind === 'unit' ? t('end.next', { n: need.n }) : t('end.turn');
+    this.hud.endBtn.classList.toggle('ready', need.kind === 'end');
+    this.hud.endBtn.classList.toggle('ask', need.kind === 'research' || need.kind === 'city');
 
     if (clearPath) b.showPath([]);
     b.showReach([]);
@@ -476,20 +617,38 @@ export class Game {
       const u = this.unit(this.sel.id);
       if (!u) return this.clearSel();
       b.setSelect(u.at);
-      if (u.moves > 0) b.showReach(reachable(s, u));
+      if (u.moves > 1e-6) b.showReach(reachable(s, u));
       if (u.goal >= 0 && !this.pending) {
         const path = findPath(s, u, u.goal);
         if (path) b.showPath(path, pathTurns(s, u, path));
       }
-      const def = UNITS[u.kind];
       const why = u.kind === 'seeder' ? foundProblem(s, u) : null;
       const acts: string[] = [];
       if (u.kind === 'seeder') acts.push(`<button data-act="found" class="primary" ${why ? 'disabled' : ''}>${t('act.found')}</button>`);
+      if (u.job) acts.push(`<button data-act="stopwork">${t('act.stopWork')}</button>`);
       if (u.goal >= 0) acts.push(`<button data-act="stop">${t('act.stop')}</button>`);
-      acts.push(`<button data-act="fortify">${u.fortified ? t('act.wake') : t('act.fortify')}</button>`);
-      acts.push(`<button data-act="wait">${t('act.wait')}</button>`);
-      let status = t('unit.moves', { left: u.moves, all: def.moves });
-      if (u.fortified) status = t('unit.fortified');
+      if (!u.job) {
+        acts.push(`<button data-act="fortify">${u.fortified ? t('act.wake') : t('act.fortify')}</button>`);
+        acts.push(`<button data-act="wait">${t('act.wait')}</button>`);
+      }
+      let jobs = '';
+      if (u.kind === 'gardener' && !u.job) {
+        const list = (Object.keys(JOB_TURNS) as Job[]).map((j) => {
+          const no = jobProblem(s, u, j);
+          if (no === 'notKnown') return '';
+          const tip = no ? t(`why.${no}` as StringKey) : t(`jobInfo.${j}` as StringKey);
+          // work that cannot be done here stays small: its name, with the reason on hover
+          return no
+            ? `<button data-job="${j}" class="no" disabled title="${tip}"><b>${t(`job.${j}` as StringKey)}</b></button>`
+            : `<button data-job="${j}" title="${tip}"><b>${t(`job.${j}` as StringKey)}</b><span>${t(`jobInfo.${j}` as StringKey)} · ${this.turnsText(JOB_TURNS[j])}</span></button>`;
+        }).join('');
+        if (list) jobs = `<p class="sub">${t('act.work')}</p><div class="builds jobs">${list}</div>`;
+      }
+      let status = t('unit.moves', { left: this.movesText(u.moves), all: this.movesText(maxMoves(s, u)) });
+      if (u.job) {
+        const job = t(`job.${u.job.kind}` as StringKey);
+        status = u.job.left <= 1 ? t('unit.working1', { job }) : t('unit.working', { job, n: u.job.left });
+      } else if (u.fortified) status = t('unit.fortified');
       else if (u.goal >= 0) {
         const path = findPath(s, u, u.goal);
         if (path) status += ` · ${t('unit.going', { turns: pathTurns(s, u, path).at(-1)! })}`;
@@ -498,34 +657,42 @@ export class Game {
         `<h2><b style="background:${css(me.color)}"></b>${t(`unit.${u.kind}` as StringKey)}</h2>` +
         `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}</p><p class="status">${status}</p>` +
         (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') +
-        `<div class="acts">${acts.join('')}</div>`;
+        `<div class="acts">${acts.join('')}</div>` + jobs;
       p.querySelector('[data-act="found"]')?.addEventListener('click', () => this.found());
       p.querySelector('[data-act="fortify"]')?.addEventListener('click', () => this.fortify());
       p.querySelector('[data-act="wait"]')?.addEventListener('click', () => this.wait());
       p.querySelector('[data-act="stop"]')?.addEventListener('click', () => this.stopWalking());
+      p.querySelector('[data-act="stopwork"]')?.addEventListener('click', () => this.stopJob());
+      p.querySelectorAll<HTMLButtonElement>('[data-job]').forEach((el) => el.addEventListener('click', () => this.doJob(el.dataset.job as Job)));
     } else if (this.sel.kind === 'city') {
       const c = s.cities.find((x) => x.id === (this.sel as { id: number }).id);
       if (!c) return this.clearSel();
       b.setSelect(c.at);
       const work = cityWork(s, c);
       b.showCityRange(work.tiles);
-      const f = surplus(s, c), grow = turnsToGrow(s, c);
+      const f = surplus(s, c), grow = turnsToGrow(s, c), need = needFor(s, c);
       const growText = f < 0 ? t('city.hungry') : grow === Infinity ? t('city.noGrow') : grow === 1 ? t('city.grows1') : t('city.grows', { n: grow });
-      const builds = BUILDABLE.map((k) => {
-        const def = UNITS[k];
-        const small = c.size < def.minSize ? ` · ${t('city.needSize', { n: def.minSize })}` : '';
-        return `<button data-build="${k}" class="${c.build === k ? 'on' : ''}"><b>${t(`unit.${k}` as StringKey)}</b><span>${this.turnsText(turnsToBuild(s, c, k))}${small}</span></button>`;
-      }).join('');
-      const need = c.build ? UNITS[c.build].cost : 1;
+      const opts = buildOptions(s, c);
+      const btn = (id: BuildId): string => {
+        const small = isUnit(id) && c.size < UNITS[id].minSize ? ` · ${t('city.needSize', { n: UNITS[id].minSize })}` : '';
+        const tip = isUnit(id) ? t(`unitInfo.${id}` as StringKey) : t(`bldInfo.${id}` as StringKey);
+        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
+      };
+      const units = opts.filter(isUnit).map(btn).join('');
+      const blds = opts.filter((id) => !isUnit(id)).map(btn).join('');
+      const cost = c.build ? buildCost(c.build) : 1;
+      const has = c.blds.length ? `<p class="info has">${t('city.has', { list: c.blds.map((k: BuildingKind) => t(`bld.${k}` as StringKey)).join(', ') })}</p>` : '';
+      const doing = c.build ? `${this.buildName(c.build)}: ${c.work} / ${cost}` : t('city.nothing');
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${c.name}${c.capital ? ` <small>${t('city.capital')}</small>` : ''}</h2>` +
         `<p class="status">${t('city.size', { size: c.size })} · ${growText}</p>` +
-        `<div class="bar food"><i style="width:${Math.min(100, (c.food / growNeed(c.size)) * 100)}%"></i><span>${t('city.food', { food: c.food, need: growNeed(c.size) })}</span></div>` +
-        `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` +
+        `<div class="bar food"><i style="width:${Math.min(100, (c.food / need) * 100)}%"></i><span>${t('city.food', { food: c.food, need })}</span></div>` +
+        `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` + has +
         `<p class="sub">${t('city.building')}</p>` +
-        `<div class="bar work"><i style="width:${Math.min(100, (c.work / need) * 100)}%"></i><span>${c.build ? `${c.work} / ${need}` : ''}</span></div>` +
-        `<div class="builds">${builds}</div>`;
-      p.querySelectorAll<HTMLButtonElement>('[data-build]').forEach((el) => el.addEventListener('click', () => this.setBuild(c, el.dataset.build as UnitKind)));
+        `<div class="bar work${c.build ? '' : ' idle'}"><i style="width:${c.build ? Math.min(100, (c.work / cost) * 100) : 0}%"></i><span>${doing}</span></div>` +
+        `<p class="sub small">${t('city.units')}</p><div class="builds">${units}</div>` +
+        (blds ? `<p class="sub small">${t('city.buildings')}</p><div class="builds">${blds}</div>` : '');
+      p.querySelectorAll<HTMLButtonElement>('[data-build]').forEach((el) => el.addEventListener('click', () => this.setBuild(c, el.dataset.build as BuildId)));
     } else {
       const i = this.sel.at;
       b.setSelect(i);
@@ -537,7 +704,10 @@ export class Game {
     const s = this.s!;
     if (!s.players[0].seen[i]) return `<p class="info">${t('tile.cloud')}</p>`;
     const tile = s.tiles[i], y = tileYield(tile);
-    const extras = [tile.river ? t('tile.river') : '', tile.bonus ? t(`bonus.${tile.bonus}` as StringKey) : ''].filter(Boolean).join(', ');
+    const extras = [
+      tile.river ? t('tile.river') : '', tile.bonus ? t(`bonus.${tile.bonus}` as StringKey) : '',
+      tile.imp ? t(`tile.${tile.imp}` as StringKey) : '', tile.road ? t('tile.road') : '',
+    ].filter(Boolean).join(', ');
     const name = t(`terrain.${tile.t}` as StringKey) + (extras ? ` (${extras})` : '');
     const city = cityAt(s, i);
     const who = city && city.owner !== 0 ? `<p class="theirs"><b style="color:${css(s.players[city.owner].color)}">●</b> ${city.name}: ${s.players[city.owner].people}</p>` : '';
@@ -631,6 +801,7 @@ export class Game {
       else if (e.key === 'b' || e.key === 'B') this.found();
       else if (e.key === 'f' || e.key === 'F') this.fortify();
       else if (e.key === 'z' || e.key === 'Z') this.wait();
+      else if (e.key === 'r' || e.key === 'R') this.showResearch();
     });
     addEventListener('keyup', (e) => this.held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
     addEventListener('blur', () => this.held.clear());

@@ -1,4 +1,5 @@
-// A quick look at the game in a real browser: title, a new game, the board, founding a city, ending turns, a reload.
+// A quick look at the game in a real browser: title, a new game, the board, founding a city, choosing research and
+// a build, ending turns, a Gardener's farm, a reload.
 // Run against a server: URL=http://127.0.0.1:4190/ CHROME=/path/to/chromium node tests/smoke.mjs
 import { chromium } from 'playwright-core';
 
@@ -17,6 +18,13 @@ const bp = (f, ...a) => page.evaluate(([f, a]) => window.__bp[f](...a), [f, a]);
 const st = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__bp.state())));
 const step = (s) => console.log('•', s);
 const fail = (m) => { throw new Error(m); };
+/** Ends turns; when the research picker opens (something was learned), picks the first tech it offers. */
+const endTurns = async (n) => {
+  for (let k = 0; k < n; k++) {
+    await bp('endTurn');
+    if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
+  }
+};
 
 try {
   step('title');
@@ -49,6 +57,25 @@ try {
   if (s.cities.filter((c) => c.owner === 0).length !== 1) fail('no city after B');
   await snap('city');
 
+  step('the big button asks for research; pick Farming');
+  const endText = await page.textContent('#end');
+  if (!/Choose research/.test(endText)) fail(`end button should ask for research: ${endText}`);
+  await page.click('#end');
+  await page.waitForSelector('.menu.research');
+  await snap('research');
+  await page.click('[data-tech="farming"]');
+  await page.waitForTimeout(200);
+  s = await st();
+  if (s.players[0].research !== 'farming') fail(`research not set: ${s.players[0].research}`);
+  if (await bp('menuOpen')) fail('the picker should close after a choice');
+  if (!/Farming/.test(await page.textContent('.top .research-chip'))) fail('the top bar should show the research');
+
+  step('the city panel: build a scout');
+  if ((await bp('sel'))?.kind !== 'city') fail('the new city should be picked');
+  await page.click('[data-build="scout"]');
+  s = await st();
+  if (s.cities.find((c) => c.owner === 0).build !== 'scout') fail('build not set');
+
   step('move the scout by clicking twice');
   const scout = s.units.find((u) => u.kind === 'scout');
   await page.evaluate((id) => { const u = window.__bp.state().units.find((x) => x.id === id); }, scout.id);
@@ -73,7 +100,7 @@ try {
   }
 
   step('end a few turns');
-  for (let k = 0; k < 6; k++) await bp('endTurn');
+  await endTurns(6);
   await page.waitForTimeout(600);
   s = await st();
   if (s.turn !== 7) fail(`turn should be 7: ${s.turn}`);
@@ -90,15 +117,63 @@ try {
   if ((await bp('sel'))?.kind !== 'city') fail('could not pick the city');
   await snap('city-panel');
 
+  step('a Gardener builds a farm');
+  const gid = await page.evaluate(() => {
+    const s = window.__bp.state();
+    if (!s.players[0].known.includes('farming')) s.players[0].known.push('farming');
+    if (s.players[0].research === 'farming') s.players[0].research = null;
+    const c = s.cities.find((x) => x.owner === 0);
+    c.build = 'gardener';
+    c.work = 100;
+    return c.id;
+  });
+  await endTurns(1);
+  s = await st();
+  const gardener = s.units.find((u) => u.owner === 0 && u.kind === 'gardener');
+  if (!gardener) fail(`no gardener built in city ${gid}`);
+  const field = await page.evaluate((id) => {
+    const s = window.__bp.state(), u = s.units.find((x) => x.id === id), w = s.w;
+    const c = u.at % w, r = Math.floor(u.at / w), odd = r & 1;
+    const nb = [[1, 0], [-1, 0], [odd ? 1 : 0, -1], [odd ? 0 : -1, -1], [odd ? 1 : 0, 1], [odd ? 0 : -1, 1]];
+    for (const [dc, dr] of nb) {
+      const i = (r + dr) * w + c + dc;
+      const t = s.tiles[i];
+      if (t && ['meadow', 'plains', 'hills'].includes(t.t) && !t.imp && !s.cities.some((x) => x.at === i)) { u.at = i; return i; }
+    }
+    // no open field by this city: make one out of a forest (setup only; clearing is tested in the rules tests)
+    for (const [dc, dr] of nb) {
+      const i = (r + dr) * w + c + dc;
+      const t = s.tiles[i];
+      if (t && ['forest', 'marsh', 'desert', 'snow'].includes(t.t) && !s.cities.some((x) => x.at === i)) { t.t = 'plains'; u.at = i; return i; }
+    }
+    return -1;
+  }, gardener.id);
+  if (field < 0) fail(`no farmable tile next to the city: ${await page.evaluate((id) => { const s = window.__bp.state(), u = s.units.find((x) => x.id === id); return JSON.stringify({ at: u.at, w: s.w, city: s.cities.map((c) => [c.owner, c.at]) }); }, gardener.id)}`);
+  await bp('lookAt', field);
+  await page.waitForTimeout(300);
+  const gp = await bp('screenOf', field);
+  for (let k = 0; k < 4 && (await bp('sel'))?.id !== gardener.id; k++) await page.mouse.click(gp.x, gp.y);
+  if ((await bp('sel'))?.id !== gardener.id) fail('could not pick the gardener');
+  await page.click('[data-job="farm"]');
+  s = await st();
+  if (s.units.find((u) => u.id === gardener.id).job?.kind !== 'farm') fail('the farm job did not start');
+  await endTurns(4);
+  s = await st();
+  if (s.tiles[field].imp !== 'farm') fail('no farm after four turns');
+  await bp('lookAt', field);
+  await page.waitForTimeout(500);
+  await snap('farm');
+
   step('reload continues the game');
   await page.reload();
   await page.waitForSelector('.menu.title');
   const label = await page.textContent('.menu .items button');
-  if (!/Continue \(turn 7\)/.test(label)) fail(`continue button wrong: ${label}`);
+  const turnNow = s.turn;
+  if (!label.includes(`Continue (turn ${turnNow})`)) fail(`continue button wrong: ${label}`);
   await page.click('.menu .items button');
   await page.waitForTimeout(1000);
   s = await st();
-  if (s.turn !== 7 || s.cities.filter((c) => c.owner === 0).length !== 1) fail('save not loaded');
+  if (s.turn !== turnNow || s.cities.filter((c) => c.owner === 0).length !== 1 || !s.tiles.some((t) => t.imp === 'farm')) fail('save not loaded');
   await snap('continued');
 
   step('zoomed out');

@@ -43,6 +43,9 @@ export interface Tile {
   bonus: Bonus | null;
   /** Height from the generator (0 to 1), for the look only. */
   elev: number;
+  /** A Gardener's farm or mine. */
+  imp: 'farm' | 'mine' | null;
+  road: boolean;
 }
 
 export interface Yield {
@@ -55,6 +58,8 @@ export function tileYield(tile: Tile): Yield {
   const d = TERRAIN[tile.t];
   const y = { food: d.food, work: d.work, ideas: d.ideas };
   if (tile.river) y.food += 1;
+  if (tile.imp === 'farm') y.food += 1;
+  if (tile.imp === 'mine') y.work += tile.t === 'hills' ? 2 : 1;
   if (tile.bonus) {
     const b = BONUS[tile.bonus];
     y.food += b.food;
@@ -63,3 +68,9 @@ export function tileYield(tile: Tile): Yield {
   }
   return y;
 }
+
+/** Where a farm can go: flat, open ground (desert only by a river). */
+export const canFarm = (tile: Tile): boolean =>
+  ['meadow', 'plains', 'hills'].includes(tile.t) || (tile.t === 'desert' && tile.river);
+/** Where a mine can go. */
+export const canMine = (tile: Tile): boolean => tile.t === 'hills' || tile.t === 'desert';

@@ -114,3 +114,46 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .menu .items button { padding: 12px 18px; font-size: 19px; border-radius: 16px; border: 2px solid var(--edge); background: #fff; box-shadow: 0 4px 0 rgba(43, 36, 64, 0.12); }
 .menu .items button.primary { background: var(--accent); border-color: #e0702a; color: #fff; font-weight: 600; }
 .menu .items button.small { font-size: 16px; padding: 8px 14px; }
+
+/* research chip in the top bar */
+.top .research-chip {
+  border: 2px solid var(--edge); background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 15px;
+}
+.top .research-chip.ask, #end.ask { animation: ask 1.4s ease-in-out infinite; }
+.top .research-chip.ask { background: #fff1c4; border-color: #f0c84a; font-weight: 600; }
+#end.ask { background: #fff1c4; border-color: #f0c84a; }
+@keyframes ask { 50% { box-shadow: 0 0 0 6px rgba(240, 200, 74, 0.35); } }
+@media (prefers-reduced-motion: reduce) { .top .research-chip.ask, #end.ask { animation: none; } }
+
+/* panel extras */
+.panel .sub.small { margin-top: 8px; font-size: 14px; color: #8a7d5a; text-transform: uppercase; letter-spacing: 0.5px; }
+.panel .sub.small + .builds { margin-top: 4px; }
+.builds button:disabled { opacity: 0.5; cursor: default; }
+.builds.jobs { align-items: flex-start; }
+.builds.jobs button { max-width: 145px; text-align: left; }
+.bar.work.idle span { color: #c0392b; }
+.citytag .tb.idle { color: #c07a00; font-weight: 700; }
+
+/* research picker */
+.menu.research .card { max-width: min(1080px, calc(100vw - 32px)); width: 100%; max-height: calc(100vh - 40px); display: flex; flex-direction: column; padding: 20px 22px; }
+.menu.research .body { overflow: auto; min-height: 0; }
+.menu.research .per { text-align: center; margin: 0 0 10px; color: #5a5070; }
+.menu.research .items { flex-direction: row; justify-content: center; margin-top: 12px; }
+.ages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.age h3 { margin: 0 0 8px; text-align: center; font-size: 18px; color: #8a7d5a; }
+.tech {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-bottom: 8px; text-align: left;
+  border: 2px solid var(--edge); background: #fff; border-radius: 14px; padding: 8px 12px; font-size: 16px;
+  box-shadow: 0 3px 0 rgba(43, 36, 64, 0.1); color: var(--ink);
+}
+.tech .note { font-size: 13px; font-weight: 600; color: #7a6f8a; }
+.tech .ti, .tech .opens { font-size: 13px; color: #5a5070; line-height: 1.3; }
+.tech .opens { color: #3f8a3a; }
+.tech.can:hover { border-color: var(--accent); }
+.tech.now { border-color: var(--accent); background: #fff1e4; }
+.tech.now .note { color: #c05a10; }
+.tech.known { background: #e9f6e2; border-color: #bfe0ad; cursor: default; }
+.tech.known .note { color: #3f8a3a; }
+.tech.locked { opacity: 0.55; cursor: default; }
+@media (max-width: 760px) { .ages { grid-template-columns: 1fr; } }
+.builds.jobs button.no { min-width: 0; padding: 6px 10px; font-size: 14px; box-shadow: none; }
