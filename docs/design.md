@@ -1,0 +1,219 @@
+# Beanopocene: design
+
+A turn-based strategy game about the beans and their planet. You lead one bean people from the first
+campfire to the age of electricity, alongside two rival peoples on the same small world. Growing
+changes the planet: forests fall, the air fills with smoke, the coasts flood. You can heal it too,
+and caring for the planet is one of the two ways to win.
+
+The name plays on *Anthropocene*, the proposed name for the age in which people became the main force
+changing the Earth.
+
+It is a guest game of Couch Party Island: it opens from a Game Hall cabinet with the island's
+profile and has a way back. Like Couch, it is meant to teach children a genre (here the "4X"
+strategy game: explore, expand, exploit, exterminate), so it is accessible, but not necessarily easy.
+
+## Decisions so far (from the owner)
+
+| Question | Answer |
+|---|---|
+| History | Invented bean history with real echoes (a Great Pod, Bean Bronze, a Seed Vault) |
+| The footprint | A core mechanic, gentle: growth changes the map, healing is possible, a care victory |
+| First milestone | A small world, 2 computer rivals, about 3 eras, a few wonders, simple diplomacy, 2 victories, 45 to 60 minutes |
+| Look | A tilted 3D toon hex board in three.js |
+| Language | English; every text in one file so Norwegian can be added later |
+| Audience | The same children as Couch; step-by-step help in the first match; easy, normal, and hard rivals |
+| Couch | Shared profiles and a back button; the Game Hall cabinet goes in right away with an early build |
+
+## The genre lesson
+
+The skills a child practises here are the ones the genre asks for:
+
+- **Planning ahead:** a city takes several turns to build a thing; a tech takes several turns to learn.
+- **Trade-offs:** food or work, growth or the planet, peace or a bigger empire.
+- **Reading a map:** terrain, rivers and hills, where to settle, where the rivals are.
+- **Cause and effect over time:** a factory helps now and costs later; a park costs now and helps later.
+
+## One turn
+
+1. Each of your units can move (and act) once.
+2. Each city grows, builds, and adds to your research.
+3. You press **End turn**. The rivals take their turns, and the planet reacts.
+
+Nothing happens while you think. There is no timer.
+
+## The world
+
+A hex map of about 30 by 20 tiles (pointy-top hexes), made from a seed: two or three landmasses,
+coasts, a few rivers, hills, and mountain ridges. The unexplored world is hidden under clouds.
+
+| Terrain | Food | Work | Notes |
+|---|---|---|---|
+| Meadow | 2 | 0 | best for farms |
+| Plains | 1 | 1 | |
+| Forest | 1 | 2 | heals the planet while it stands; slows movement; can be cleared or planted |
+| Hills | 1 | 1 | +50 % defence; mines (+2 work) |
+| Mountains | 0 | 1 | cannot be entered in milestone 1 |
+| Desert | 0 | 1 | |
+| Snow | 0 | 0 | |
+| Marsh | 1 | 0 | slows movement |
+| Coast | 1 | 0 | +1 idea; boats |
+| Ocean | 1 | 0 | boats only |
+
+A **river** along a tile adds 1 food and lets cities there grow faster. A few tiles carry a
+**bonus** (berries, fish, clay, stone) with +1 of one yield.
+
+## Three yields
+
+- **Food** grows a city. A city of size N works N tiles around it (the city picks; the player can
+  pin tiles later).
+- **Work** builds units, buildings, and wonders.
+- **Ideas** pay for research. There are no coins in milestone 1.
+
+## Eras and research (bean history, real echoes)
+
+About 20 techs in three eras. Each opens units, buildings, or improvements.
+
+- **Sprout Age** (stone to bronze): Gathering (known at start), Fire Keeping, Farming, Clay Pots,
+  Stone Tools, Reed Boats, Leaf Letters (writing), the Wheel, Bean Bronze.
+- **Steam Age** (industry; the footprint grows fast): Ironwork, Steam Power, Factories, Rails,
+  the Bean Press (printing), Medicine, Rifles.
+- **Spark Age** (electricity and repair): Spark (electricity), Wind and Sun, Recycling, Cleaner
+  Cities, Living Planet (opens the World Garden).
+
+## Units
+
+Beans with tools and outfits. Units are defeated without injury: a beaten bean drops its tool and
+runs home in a puff of dust.
+
+| Unit | Era | Does |
+|---|---|---|
+| Seeder | Sprout | founds a city (uses up the unit) |
+| Gardener | Sprout | builds farms, mines, roads; clears or plants forest |
+| Scout | Sprout | moves 3; explores |
+| Stick-bean | Sprout | basic fighter and guard |
+| Slinger | Sprout | attacks from 2 tiles away |
+| Reed boat | Sprout | carries 2 units along coasts |
+| Bronze guard | Sprout | strong defender |
+| Steam crawler | Steam | strong attacker; smoky |
+| Rifle bean | Steam | strong defender |
+| Steamship | Steam | carries 4 units, goes to sea |
+| Spark rover | Spark | fast, strong, clean |
+
+Combat compares attack and defence (with terrain, fortifying, and health) and has a little chance.
+Before attacking, the game shows how likely a win is in words ("likely win", "risky",
+"likely loss").
+
+## Cities
+
+A city grows with food, builds one thing at a time, and works the tiles around it (one ring at
+first, two rings from size 4). It shows on the board as a cluster of bean houses that grows.
+
+Buildings in milestone 1: Granary (food), Workshop (work), Leaf Library (ideas), Walls (defence),
+Market Hall (happiness, later), Factory (much more work, smoke), Park (heals, a happier city),
+Wind and Sun Farm (clean work; replaces a factory's smoke), Recycler (less smoke from the city).
+
+## The footprint
+
+The whole planet shares one **planet health** meter, from 100 (fresh) down to 0. Every people
+on the planet affects it.
+
+- **Lowers it:** cities above size 4, mines, factories, steam units, clearing forests.
+- **Raises it:** standing forests, planting forests, parks, Wind and Sun farms, recyclers, the
+  Seed Vault.
+
+What happens when it falls (gentle, never a loss on its own, always reversible):
+
+| Health | What changes |
+|---|---|
+| below 70 | dry years: now and then a meadow near a busy city dries to plains, a plains tile to desert |
+| below 50 | rising seas: low coast tiles turn to marsh; storms can wreck a farm or mine |
+| below 30 | everything above happens faster, and every city loses a little food |
+
+Healing reverses it: with health above 70, dried tiles slowly turn green again. The sky and the
+light change with the health, from clear and blue to hazy and brown, so the state is always
+visible without reading a number.
+
+The rivals have a stance toward the planet. One of them cares and will propose a **Green Pact**;
+the other does not, at first.
+
+## Diplomacy (simple)
+
+Each rival is at **peace** or at **war** with you. From peace, you can propose a **trade deal**
+(both get +1 idea per city connected by road or coast) or a **Green Pact** (both promise to build
+no new factories; breaking it angers every rival). Rivals remember what you did and say so.
+
+The rivals, each a bean people with a leader and a personality:
+
+- **The Lima League**, led by Lady Lima: builders and planners; likes pacts; slow to war.
+- **The Fava Folk**, led by Old Fava: proud and quick to expand; takes chances in war.
+
+## Wonders
+
+One of each in the world; the first people to finish one gets it.
+
+| Wonder | Real echo | Effect |
+|---|---|---|
+| The Great Pod | the pyramids | +25 % work in its city |
+| The Lantern Tower | the lighthouse of Alexandria | boats move +1 |
+| The Leaf Library | the library of Alexandria | a free tech, +2 ideas |
+| The Clockwork Hall | the first factories | +1 work on every mine |
+| The Seed Vault | the Svalbard seed vault | +1 planet health every turn |
+| The World Garden | (victory) | build it to win by care |
+
+## Winning
+
+- **Care victory:** learn Living Planet and build the World Garden while planet health is 75 or more.
+- **Conquest victory:** hold every rival's first city (its capital).
+- At turn 200, the game ends with a score (cities, people, techs, wonders, and planet health).
+
+You lose only if you lose every city.
+
+## Help for new players
+
+An advisor bean, Sprout, walks through the first match step by step: move the scout, found a city,
+choose what to build, choose research, end the turn, meet a rival, see the planet react. Each step
+waits for the player to do it, and the help can be skipped. Every button has a short tooltip, and
+the board highlights what is possible (where a unit can go, where a city can be founded).
+
+Rival levels: **easy** (slower rivals that never attack first), **normal**, and **hard** (rivals
+get a head start in work and ideas).
+
+## Controls
+
+- **Mouse:** click a unit or a city to select it; click a tile to move there (a path is shown
+  first; a second click confirms); drag or use the edges to pan; wheel to zoom.
+- **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
+  needs orders; F fortify, B found a city, Z wait.
+- **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
+
+## Look
+
+A tilted 3D board in three.js with toon shading. Hexes are bevelled tiles with height (mountains
+rise, water sits low and moves). Forests are clusters of round toon trees. Cities are small bean
+houses that grow into towns. Units are beans like the Couch beans, in their people's colour, with
+tools and outfits by era. Clouds cover the unexplored map. Planet health tints the sky and the
+light; factories smoke.
+
+## Milestone plan
+
+1. **Early build (for the cabinet):** a generated map, the board, the camera, explore, found
+   cities, grow, build units, end turn, save per profile, a way back to the island.
+2. **Research and building:** the tech tree, buildings, improvements, the city screen.
+3. **Rivals:** the two computer peoples, combat, diplomacy, borders.
+4. **The footprint:** planet health, its effects on the map, the sky, the Green Pact.
+5. **Wonders and winning:** the six wonders, both victories, the score.
+6. **Help and polish:** Sprout's walkthrough, difficulty levels, sound, tests, and a full
+   play-through.
+
+Later, beyond milestone 1: more eras (Space Age), gamepad control, Norwegian, bigger maps, more
+rivals.
+
+## Code layout
+
+- `src/rules/`: the game rules in plain TypeScript with no graphics (hexes, the map generator,
+  the state, research, cities, units, combat, the footprint, the rivals' thinking). Tested with
+  vitest.
+- `src/render/`: the three.js board, units, cities, effects, and camera.
+- `src/ui/`: the screens and panels (HTML).
+- `src/couch.ts`: the link with Couch Party Island (profiles, saves, the way back).
+- `src/strings.ts`: every text the player sees.

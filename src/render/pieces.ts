@@ -1,0 +1,174 @@
+// Beans and towns on the board. A unit is a little bean in its people's colour with the tool of its trade; a city is a
+// cluster of bean houses (more as it grows) around a hall, with a flag.
+
+import * as THREE from 'three';
+import type { UnitKind } from '../rules/units';
+import { geo, mesh, ownToon, shade, toon } from './look';
+
+const BODY = () => geo('beanBody', () => new THREE.CapsuleGeometry(0.13, 0.15, 6, 14));
+const EYE = () => geo('eye', () => new THREE.SphereGeometry(0.038, 10, 8));
+const PUPIL = () => geo('pupil', () => new THREE.SphereGeometry(0.021, 8, 6));
+const FOOT = () => geo('foot', () => new THREE.SphereGeometry(0.05, 8, 6).scale(1, 0.6, 1.4));
+const BASE = () => geo('base', () => new THREE.CylinderGeometry(0.2, 0.22, 0.04, 20));
+const STICK = () => geo('stick', () => new THREE.CylinderGeometry(0.014, 0.018, 0.42, 6));
+const LID = () => geo('lid', () => new THREE.CylinderGeometry(0.09, 0.09, 0.025, 16));
+const SACK = () => geo('sack', () => new THREE.SphereGeometry(0.09, 10, 8).scale(1, 1.15, 0.9));
+const LEAF = () => geo('leaf', () => new THREE.SphereGeometry(0.045, 8, 6).scale(1.6, 0.35, 0.9));
+const BRIM = () => geo('brim', () => new THREE.CylinderGeometry(0.17, 0.17, 0.018, 18));
+const CROWN = () => geo('hatCrown', () => new THREE.CylinderGeometry(0.08, 0.1, 0.08, 14));
+
+/** Beans are drawn this much bigger than their model, so they read well next to the tiles. */
+const UNIT_SCALE = 1.4;
+
+export class UnitView {
+  readonly group = new THREE.Group();
+  private readonly body = new THREE.Group();
+  /** Hop animation along tiles. */
+  private hops: { from: THREE.Vector3; to: THREE.Vector3; t: number }[] = [];
+  private phase = Math.random() * 6;
+  readonly base: THREE.Mesh;
+
+  constructor(readonly id: number, readonly kind: UnitKind, color: number) {
+    this.group.add(this.body);
+    this.group.scale.setScalar(UNIT_SCALE);
+    const skin = ownToon(color);
+    this.base = mesh(BASE(), toon(shade(color, 0.8)), 0, 0.02, 0);
+    this.base.castShadow = false;
+    this.group.add(this.base);
+    const b = mesh(BODY(), skin, 0, 0.06 + 0.13 + 0.075, 0);
+    this.body.add(b);
+    for (const s of [-1, 1]) {
+      this.body.add(mesh(FOOT(), toon(shade(color, 0.6)), s * 0.06, 0.04, 0.02));
+      const e = mesh(EYE(), toon(0xffffff), s * 0.05, 0.33, 0.105);
+      this.body.add(e);
+      this.body.add(mesh(PUPIL(), toon(0x222233), s * 0.05, 0.33, 0.135));
+    }
+    const wood = toon(0x8a5a32);
+    if (kind === 'seeder') {
+      // a seed sack on its back and a sprout on its head
+      this.body.add(mesh(SACK(), toon(0xc9a66b), 0, 0.26, -0.14));
+      this.body.add(mesh(geo('stalk', () => new THREE.CylinderGeometry(0.01, 0.012, 0.09, 5)), toon(0x4f9f48), 0, 0.46, 0));
+      const l1 = mesh(LEAF(), toon(0x6cc04a), -0.04, 0.5, 0);
+      l1.rotation.z = 0.5;
+      const l2 = mesh(LEAF(), toon(0x6cc04a), 0.04, 0.5, 0);
+      l2.rotation.z = -0.5;
+      this.body.add(l1, l2);
+    } else if (kind === 'scout') {
+      // a wide hat and a walking stick
+      this.body.add(mesh(BRIM(), toon(0xc8a060), 0, 0.42, 0));
+      this.body.add(mesh(CROWN(), toon(0xb08850), 0, 0.46, 0));
+      const s = mesh(STICK(), wood, 0.17, 0.22, 0.05);
+      s.rotation.z = -0.15;
+      this.body.add(s);
+    } else if (kind === 'stick') {
+      // a stick held up and a pot lid for a shield
+      const s = mesh(STICK(), wood, 0.17, 0.27, 0.04);
+      s.rotation.z = -0.35;
+      this.body.add(s);
+      const lid = mesh(LID(), toon(0xb8bcc4), -0.15, 0.2, 0.08);
+      lid.rotation.set(Math.PI / 2, 0, 0.5);
+      this.body.add(lid);
+      this.body.add(mesh(geo('knob', () => new THREE.SphereGeometry(0.02, 6, 5)), toon(0x8a8e96), -0.16, 0.2, 0.1));
+    } else if (kind === 'gardener') {
+      const s = mesh(STICK(), wood, 0.16, 0.24, 0.04);
+      this.body.add(s);
+      this.body.add(mesh(geo('hoe', () => new THREE.BoxGeometry(0.09, 0.02, 0.05)), toon(0x9aa0a8), 0.16, 0.45, 0.06));
+    }
+  }
+
+  /** Puts the bean somewhere at once. */
+  place(p: THREE.Vector3): void {
+    this.hops = [];
+    this.group.position.copy(p);
+  }
+
+  /** Hops through these points, one tile at a time. */
+  hopTo(points: THREE.Vector3[]): void {
+    let from = this.hops.length ? this.hops[this.hops.length - 1].to : this.group.position.clone();
+    for (const to of points) {
+      this.hops.push({ from: from.clone(), to: to.clone(), t: 0 });
+      from = to;
+    }
+  }
+
+  get moving(): boolean {
+    return this.hops.length > 0;
+  }
+
+  update(dt: number, time: number, selected: boolean): void {
+    const h = this.hops[0];
+    if (h) {
+      h.t = Math.min(1, h.t + dt / 0.24);
+      this.group.position.lerpVectors(h.from, h.to, h.t);
+      this.group.position.y += Math.sin(h.t * Math.PI) * 0.22;
+      const dx = h.to.x - h.from.x, dz = h.to.z - h.from.z;
+      if (Math.hypot(dx, dz) > 0.01) this.body.rotation.y = Math.atan2(dx, dz);
+      if (h.t >= 1) this.hops.shift();
+    } else {
+      // turn back to face the camera, and bob (more when picked)
+      this.body.rotation.y *= Math.max(0, 1 - dt * 6);
+    }
+    const bob = selected ? Math.abs(Math.sin(time * 6 + this.phase)) * 0.07 : Math.sin(time * 2 + this.phase) * 0.012;
+    this.body.position.y = h ? 0 : bob;
+    this.body.scale.set(1, 1 + (selected && !h ? Math.sin(time * 12) * 0.02 : 0), 1);
+  }
+}
+
+const HOUSE = () => geo('house', () => new THREE.BoxGeometry(0.2, 0.17, 0.2).translate(0, 0.085, 0));
+const ROOF = () => geo('roof', () => new THREE.ConeGeometry(0.17, 0.15, 4).rotateY(Math.PI / 4).translate(0, 0.245, 0));
+const DOOR = () => geo('door', () => new THREE.BoxGeometry(0.06, 0.09, 0.01).translate(0, 0.045, 0));
+const HALL = () => geo('hall', () => new THREE.SphereGeometry(0.22, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.15, 1));
+const PLAZA = () => geo('plaza', () => new THREE.CylinderGeometry(0.62, 0.66, 0.06, 6).rotateY(Math.PI / 6));
+const POLE = () => geo('pole', () => new THREE.CylinderGeometry(0.012, 0.012, 0.5, 5).translate(0, 0.25, 0));
+const FLAG = () => geo('flag', () => new THREE.PlaneGeometry(0.2, 0.12).translate(0.1, 0, 0));
+
+/** Spots for houses around the hall, nearest first. */
+const SPOTS: [number, number][] = [
+  [0.32, 0.2], [-0.33, 0.18], [0.02, 0.38], [0.35, -0.2], [-0.34, -0.2], [0.0, -0.36], [0.5, 0.0], [-0.5, 0.02], [0.2, 0.48],
+];
+
+export class CityView {
+  readonly group = new THREE.Group();
+  private readonly flag: THREE.Mesh;
+  private shown = -1;
+  private readonly houses = new THREE.Group();
+
+  constructor(readonly id: number, private readonly color: number, capital: boolean) {
+    const plaza = mesh(PLAZA(), toon(0xd8cbb0), 0, 0.03, 0);
+    plaza.receiveShadow = true;
+    plaza.castShadow = false;
+    this.group.add(plaza, this.houses);
+    const hall = mesh(HALL(), toon(capital ? 0xfff1cf : 0xf2e6cc), 0, 0.06, -0.02);
+    this.group.add(hall);
+    this.group.add(mesh(geo('hallDoor', () => new THREE.BoxGeometry(0.08, 0.12, 0.02).translate(0, 0.06, 0)), toon(0x7a5536), 0, 0.06, 0.2));
+    this.group.add(mesh(geo('hallTop', () => new THREE.SphereGeometry(0.045, 8, 6)), toon(color), 0, 0.33, -0.02));
+    const pole = mesh(POLE(), toon(0x6b4a2e), 0.12, 0.2, -0.12);
+    this.flag = mesh(FLAG(), toon(color, { side: THREE.DoubleSide }), 0.12, 0.62, -0.12);
+    this.group.add(pole, this.flag);
+    if (capital) {
+      // a little crown of stars on the hall for the first city
+      for (let k = 0; k < 3; k++) this.group.add(mesh(geo('star', () => new THREE.OctahedronGeometry(0.035)), toon(0xffd23f, { emissive: 0x403000 }), -0.06 + k * 0.06, 0.38, -0.02));
+    }
+  }
+
+  /** More houses as the city grows. */
+  setSize(size: number): void {
+    const n = Math.min(SPOTS.length, 1 + size);
+    if (n === this.shown) return;
+    this.shown = n;
+    this.houses.clear();
+    const wall = toon(0xfaf3e3), roof = toon(shade(this.color, 0.85)), door = toon(0x7a5536);
+    for (let k = 0; k < n; k++) {
+      const [x, z] = SPOTS[k];
+      const g = new THREE.Group();
+      g.position.set(x, 0.06, z);
+      g.rotation.y = Math.atan2(x, z) + (k % 2 ? 0.2 : -0.2);
+      g.add(mesh(HOUSE(), wall), mesh(ROOF(), roof), mesh(DOOR(), door, 0, 0, 0.101));
+      this.houses.add(g);
+    }
+  }
+
+  update(time: number): void {
+    this.flag.rotation.y = Math.sin(time * 2.2 + this.id) * 0.25;
+  }
+}

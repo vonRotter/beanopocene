@@ -1,0 +1,116 @@
+:root {
+  --ink: #2b2440;
+  --card: #fffaf0;
+  --edge: #e6dcc6;
+  --accent: #ff8c42;
+  --ok: #3ddc97;
+  --food: #7cc95a;
+  --work: #e0a54a;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #9fd8f5; }
+#game { position: fixed; inset: 0; }
+#game canvas { display: block; touch-action: none; }
+button { font: inherit; cursor: pointer; }
+
+.hud { position: absolute; inset: 0; pointer-events: none; }
+.hud > * { pointer-events: auto; }
+.hud .labels, .hud .toasts, .hud .tip { pointer-events: none; }
+
+/* top bar */
+.top {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 18px; padding: 8px 10px 8px 18px;
+  background: var(--card); border: 2px solid var(--edge); border-radius: 999px;
+  box-shadow: 0 4px 0 rgba(43, 36, 64, 0.12); font-size: 17px; white-space: nowrap;
+}
+.top:empty { display: none; }
+.top .people b, .panel h2 b { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; border: 2px solid rgba(0,0,0,0.15); }
+.top .turn { font-weight: 700; }
+.top .menu-btn { border: 0; background: #efe6d2; border-radius: 999px; width: 34px; height: 34px; font-size: 18px; }
+
+/* panel for what is picked */
+.panel {
+  position: absolute; left: 16px; bottom: 16px; width: 330px; max-height: calc(100% - 100px); overflow: auto;
+  background: var(--card); border: 2px solid var(--edge); border-radius: 18px; padding: 14px 16px;
+  box-shadow: 0 5px 0 rgba(43, 36, 64, 0.12);
+}
+.panel h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+.panel h2 small { font-size: 14px; color: #8a7d5a; font-weight: 500; }
+.panel p { margin: 4px 0; font-size: 16px; }
+.panel .info { color: #5a5070; }
+.panel .status { font-weight: 600; }
+.panel .why { color: #c0392b; }
+.panel .sub { margin-top: 10px; font-weight: 600; }
+.panel .theirs { font-weight: 600; }
+.acts, .builds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.acts button, .builds button {
+  border: 2px solid var(--edge); background: #fff; border-radius: 12px; padding: 8px 12px; font-size: 16px;
+  box-shadow: 0 3px 0 rgba(43, 36, 64, 0.1);
+}
+.acts button.primary { background: var(--ok); border-color: #2bb57a; color: #0f3b29; font-weight: 600; }
+.acts button:disabled { opacity: 0.45; cursor: default; }
+.builds button { display: flex; flex-direction: column; align-items: flex-start; min-width: 92px; }
+.builds button span { font-size: 13px; color: #7a6f8a; }
+.builds button.on { border-color: var(--accent); background: #fff1e4; }
+.bar { position: relative; height: 20px; border-radius: 10px; background: #ece3cf; overflow: hidden; margin: 6px 0; }
+.bar i { position: absolute; inset: 0 auto 0 0; display: block; }
+.bar.food i { background: var(--food); }
+.bar.work i { background: var(--work); }
+.bar span { position: relative; font-size: 13px; padding-left: 10px; line-height: 20px; font-weight: 600; }
+button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
+
+/* end turn */
+#end {
+  position: absolute; right: 18px; bottom: 18px; min-width: 190px; padding: 16px 24px; font-size: 21px; font-weight: 700;
+  border-radius: 18px; border: 3px solid #e6dcc6; background: var(--card); color: var(--ink);
+  box-shadow: 0 5px 0 rgba(43, 36, 64, 0.15);
+}
+#end.ready { background: var(--accent); border-color: #e0702a; color: #fff; }
+#end:empty { display: none; }
+
+/* toasts */
+.toasts { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.toast {
+  background: rgba(43, 36, 64, 0.88); color: #fff; padding: 8px 16px; border-radius: 14px; font-size: 16px; max-width: 620px;
+  text-align: center; transition: opacity 0.4s, transform 0.4s;
+}
+.toast.out { opacity: 0; transform: translateY(-6px); }
+
+/* tile tip */
+.tip {
+  position: absolute; background: rgba(255, 250, 240, 0.95); border: 2px solid var(--edge); border-radius: 12px;
+  padding: 6px 10px; font-size: 14px; max-width: 260px;
+}
+.tip p { margin: 2px 0 0; color: #5a5070; }
+
+/* city tags */
+.labels { position: absolute; inset: 0; overflow: hidden; }
+.citytag {
+  position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px;
+  background: rgba(255, 250, 240, 0.92); border-radius: 999px; font-size: 14px; font-weight: 600; white-space: nowrap;
+  pointer-events: auto; cursor: pointer; box-shadow: 0 2px 0 rgba(43, 36, 64, 0.15);
+}
+.citytag .sz { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 50%; color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,0.35); }
+.citytag .tb { font-weight: 500; color: #7a6f8a; font-size: 12px; }
+
+/* menus */
+.menu { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(43, 36, 64, 0.35); }
+.menu[hidden] { display: none; }
+.menu.title { background: linear-gradient(rgba(159, 216, 245, 0.4), rgba(43, 36, 64, 0.45)); }
+.menu .card {
+  background: var(--card); border: 3px solid var(--edge); border-radius: 26px; padding: 26px 34px; min-width: 360px; max-width: 560px;
+  box-shadow: 0 8px 0 rgba(43, 36, 64, 0.18); text-align: center;
+}
+.menu h1 { margin: 0 0 8px; font-size: 34px; }
+.menu.title h1 { font-size: 52px; color: #3f8a3a; letter-spacing: 0.5px; }
+.menu .body { font-size: 17px; line-height: 1.5; text-align: left; }
+.menu .tag { text-align: center; font-size: 20px; margin: 0 0 10px; }
+.menu .early { text-align: center; font-size: 14px; color: #7a6f8a; }
+.menu .items { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+.menu .items button { padding: 12px 18px; font-size: 19px; border-radius: 16px; border: 2px solid var(--edge); background: #fff; box-shadow: 0 4px 0 rgba(43, 36, 64, 0.12); }
+.menu .items button.primary { background: var(--accent); border-color: #e0702a; color: #fff; font-weight: 600; }
+.menu .items button.small { font-size: 16px; padding: 8px 14px; }
