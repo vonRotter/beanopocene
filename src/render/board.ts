@@ -105,11 +105,15 @@ export class Board {
   private readonly cloudFade: Float32Array;
   private readonly cloudBase: { x: number; y: number; z: number; s: number; r: number }[] = [];
   private readonly water: THREE.Mesh;
+  private readonly floor: THREE.Mesh;
   private readonly reach: THREE.InstancedMesh;
   private readonly pathDots: THREE.InstancedMesh;
   private readonly hover: THREE.Mesh;
   private readonly select: THREE.Mesh;
   private readonly cityRange: THREE.InstancedMesh;
+  private readonly target: THREE.Mesh;
+  private borders: THREE.Mesh | null = null;
+  private bordersKey = '';
   readonly width: number;
   readonly depth: number;
 
@@ -148,9 +152,9 @@ export class Board {
     this.water.position.set(this.width / 2 - 0.9, -0.02, this.depth / 2 - 1);
     this.water.receiveShadow = true;
     this.group.add(this.water);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(this.width + 80, this.depth + 80).rotateX(-Math.PI / 2), toon(0x1f5f94));
-    floor.position.set(this.width / 2 - 0.9, -0.6, this.depth / 2 - 1);
-    this.group.add(floor);
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(this.width + 80, this.depth + 80).rotateX(-Math.PI / 2), toon(0x1f5f94));
+    this.floor.position.set(this.width / 2 - 0.9, -0.6, this.depth / 2 - 1);
+    this.group.add(this.floor);
 
     // clouds over the unknown
     this.cloudFade = new Float32Array(tiles.length).fill(1);
@@ -177,7 +181,79 @@ export class Board {
     this.hover = new THREE.Mesh(ring, toon(0xffffff, { transparent: true, opacity: 0.8 }));
     this.select = new THREE.Mesh(ring, toon(0xffd23f, { emissive: 0x6a5000 }));
     this.hover.visible = this.select.visible = false;
-    this.group.add(this.hover, this.select);
+    this.target = new THREE.Mesh(ring, toon(0xff4d4d, { emissive: 0x601010 }));
+    this.target.visible = false;
+    this.group.add(this.hover, this.select, this.target);
+  }
+
+  /**
+   * Borders: a band in each people's colour along the inside of the edges of its land, on tiles you have seen.
+   * `owners` gives each tile's people (or -1); rebuilt only when something changed.
+   */
+  setBorders(owners: Int32Array, colors: number[], seen: number[]): void {
+    const key = owners.join(',') + '|' + seen.reduce((n, v, i) => (v && owners[i] >= 0 ? n + i : n), 0);
+    if (key === this.bordersKey) return;
+    this.bordersKey = key;
+    if (this.borders) {
+      this.group.remove(this.borders);
+      this.borders.geometry.dispose();
+      (this.borders.material as THREE.Material).dispose();
+    }
+    const pos: number[] = [], col: number[] = [], c = new THREE.Color();
+    const { w, h } = this.s;
+    const R = 0.97, OUT = R * 0.866, IN = OUT - 0.13;
+    for (let i = 0; i < owners.length; i++) {
+      const o = owners[i];
+      if (o < 0 || !seen[i]) continue;
+      const ci = center(i, w), y = this.top(i).y + 0.045;
+      c.setHex(colors[o] ?? 0xffffff);
+      for (const j of neighbors(i, w, h)) {
+        if (owners[j] === o) continue;
+        const cj = center(j, w);
+        let dx = cj.x - ci.x, dz = cj.z - ci.z;
+        const len = Math.hypot(dx, dz);
+        dx /= len;
+        dz /= len;
+        // along the edge
+        const tx = -dz, tz = dx;
+        const a = [ci.x + dx * OUT + tx * R * 0.5, ci.z + dz * OUT + tz * R * 0.5];
+        const b = [ci.x + dx * OUT - tx * R * 0.5, ci.z + dz * OUT - tz * R * 0.5];
+        const a2 = [ci.x + dx * IN + tx * (R * 0.5 - 0.075), ci.z + dz * IN + tz * (R * 0.5 - 0.075)];
+        const b2 = [ci.x + dx * IN - tx * (R * 0.5 - 0.075), ci.z + dz * IN - tz * (R * 0.5 - 0.075)];
+        for (const [x, z] of [a, b, b2, a, b2, a2]) {
+          pos.push(x, y, z);
+          col.push(c.r, c.g, c.b);
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this.borders = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.borders.renderOrder = 2;
+    this.group.add(this.borders);
+  }
+
+  /** A red ring on a tile to attack (or none). */
+  setTarget(i: number): void {
+    this.target.visible = i >= 0;
+    if (i >= 0) this.target.position.copy(this.top(i)).setY(this.top(i).y + 0.04);
+  }
+
+  /**
+   * Frees what this board put on the graphics card (instance buffers, its own planes, and the borders). Shared
+   * geometries and materials stay cached for the next board.
+   */
+  dispose(): void {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+    });
+    this.water.geometry.dispose();
+    this.floor.geometry.dispose();
+    if (this.borders) {
+      this.borders.geometry.dispose();
+      (this.borders.material as THREE.Material).dispose();
+    }
   }
 
   /** Where a tile's top is on the board. */

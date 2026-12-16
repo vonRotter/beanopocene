@@ -147,6 +147,22 @@ The rivals, each a bean people with a leader and a personality:
 - **The Lima League**, led by Lady Lima: builders and planners; likes pacts; slow to war.
 - **The Fava Folk**, led by Old Fava: proud and quick to expand; takes chances in war.
 
+### How the rivals think (milestone 3)
+
+- **What they know:** only tiles they have seen. Each starts with a city, a stick-bean on guard, and a Scout
+  that explores. Peoples that have met know where each other's capital is (both ways).
+- **Cities:** a guard in every city first (two from size 6); a Seeder while there is good land and fewer
+  cities than they want (Lima 5, Fava 6); Gardeners (one for every two cities); then buildings in their own
+  order (Lima: granary and library first; Fava: workshop and walls first). Fighters never exceed the guards
+  plus, at war, a small army of about one for every two cities: no crowds.
+- **Mood toward you:** fighters in their land annoy them (a warning first); quiet years at peace and a trade
+  deal mend things. Lima goes to war only when angry (mood -6); Fava at mood -4, or when much stronger
+  than you after turn 40, but then it threatens first and waits at least 8 turns.
+- **At war:** they attack what is in reach when the odds are good enough (Lima 60%, Fava 40%), or when
+  friends stand next to the target (each try wears the defender down); Slingers always throw; empty cities
+  are walked into. After 8 turns of war they offer peace when losing, or now and then anyway.
+- Rivals keep the peace with each other in this milestone.
+
 ## Wonders
 
 One of each in the world; the first people to finish one gets it.

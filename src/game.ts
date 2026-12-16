@@ -4,24 +4,33 @@
 import * as THREE from 'three';
 import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch';
 import { Board } from './render/board';
-import { CityView, UnitView } from './render/pieces';
+import { CityView, Puff, UnitView } from './render/pieces';
+import { playTurn } from './rules/ai';
+import { landOwners } from './rules/borders';
+import { defenderAt, fight, inRange, isFighter, isThrow, oddsOf, winChance, type Fight } from './rules/combat';
+import {
+  addMood, atWar, dealAnswer, declareWar, endDeal, makeDeal, makePeace, moodWord, peaceAnswer, power, remember, stance,
+} from './rules/diplomacy';
 import type { BuildingKind } from './rules/buildings';
 import {
-  buildCost, buildOptions, cityAt, cityWork, endTurn, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
+  buildCost, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
-  unitsAt, waiting, walkToGoal, type TurnEvent,
+  unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
 import { center, neighbors, tileAt } from './rules/hex';
 import type { BuildId, City, GameState } from './rules/state';
 import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
 import { UNITS, type Unit } from './rules/units';
-import { t, yieldText, type StringKey } from './strings';
+import { t, the, yieldText, type StringKey } from './strings';
 import { css, Hud } from './ui/hud';
 
 const SAVE = 'beanopocene.save';
 
 type Sel = { kind: 'unit'; id: number } | { kind: 'city'; id: number } | { kind: 'tile'; at: number } | null;
+/** A planned move, or a planned attack ('fight'), walk into an empty city or onto beans that never fight ('walk'), or
+ * an attack on a people at peace ('peace': the second click asks about war). */
+type Pending = { to: number; path: number[]; attack?: 'fight' | 'walk' | 'peace' } | null;
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -35,7 +44,13 @@ export class Game {
   private readonly cities = new Map<number, CityView>();
   private readonly cityTags = new Map<number, HTMLElement>();
   private sel: Sel = null;
-  private pending: { to: number; path: number[] } | null = null;
+  private pending: Pending = null;
+  private readonly puffs: Puff[] = [];
+  private readonly cityOwner = new Map<number, number>();
+  /** Tiles you see right now (other peoples' units show only there). */
+  private vis: Uint8Array = new Uint8Array(0);
+  /** Rival messages and pickers waiting to be shown, one after another. */
+  private readonly queue: (() => void)[] = [];
   private hover = -1;
   private known = new Set<number>();
   private time = 0;
@@ -153,6 +168,7 @@ export class Game {
     const prof = couchProfile();
     const color = PLAYER_COLORS[prof?.colorIndex ?? 3] ?? 0x4cc9f0;
     this.s = saved ?? newGame(seed, { leader: prof?.name || couch?.name || '', color });
+    this.queue.length = 0;
     this.build();
     this.known = new Set(met(this.s));
     this.save();
@@ -162,15 +178,20 @@ export class Game {
     if (first) this.selectUnit(first, false);
     this.refresh();
     if (!saved) this.hud.toast(t('controls.body'), 9);
+    if (!this.s.players[0].alive) this.gameOver();
   }
 
   /** (Re)builds the board and pieces for the current game. */
   private build(): void {
-    if (this.board) this.scene.remove(this.board.group);
+    if (this.board) {
+      this.scene.remove(this.board.group);
+      this.board.dispose();
+    }
     for (const v of this.units.values()) this.scene.remove(v.group);
     for (const v of this.cities.values()) this.scene.remove(v.group);
     this.units.clear();
     this.cities.clear();
+    this.cityOwner.clear();
     this.hud.labels.innerHTML = '';
     this.cityTags.clear();
     const s = this.s!;
@@ -202,6 +223,7 @@ export class Game {
   /** Makes pieces match the state (new units and cities, gone ones, sizes, positions). */
   private sync(snap = false): void {
     const s = this.s!, seen = s.players[0].seen;
+    this.vis = this.demo ? new Uint8Array(seen) : vision(s, 0);
     for (const [id, v] of this.units) {
       if (!s.units.some((u) => u.id === id)) {
         this.scene.remove(v.group);
@@ -210,26 +232,43 @@ export class Game {
     }
     for (const u of s.units) {
       let v = this.units.get(u.id);
+      const shown = u.owner === 0 || !!this.vis[u.at];
       if (!v) {
         v = new UnitView(u.id, u.kind, s.players[u.owner].color);
         this.units.set(u.id, v);
         this.scene.add(v.group);
         v.place(this.spot(u));
       } else if (snap && !v.moving) v.place(this.spot(u));
-      v.group.visible = u.owner === 0 || !!seen[u.at];
+      else if (v.tile >= 0 && v.tile !== u.at && u.owner !== 0) {
+        // a rival moved: hop there when you can see it, else just be there
+        if (shown && v.group.visible) v.hopTo([this.spot(u)]);
+        else v.place(this.spot(u));
+      }
+      v.tile = u.at;
+      v.setHp(u.hp);
+      v.group.visible = shown;
     }
     for (const c of s.cities) {
       let v = this.cities.get(c.id);
+      if (v && this.cityOwner.get(c.id) !== c.owner) {
+        // taken: new colours
+        this.scene.remove(v.group);
+        this.cities.delete(c.id);
+        v = undefined;
+      }
       if (!v) {
         v = new CityView(c.id, s.players[c.owner].color, c.capital);
         v.group.position.copy(this.board!.top(c.at));
         this.cities.set(c.id, v);
         this.scene.add(v.group);
-        const tag = document.createElement('div');
-        tag.className = 'citytag';
-        tag.addEventListener('click', () => this.clickTile(c.at));
-        this.hud.labels.append(tag);
-        this.cityTags.set(c.id, tag);
+        this.cityOwner.set(c.id, c.owner);
+        if (!this.cityTags.has(c.id)) {
+          const tag = document.createElement('div');
+          tag.className = 'citytag';
+          tag.addEventListener('click', () => this.clickTile(c.at));
+          this.hud.labels.append(tag);
+          this.cityTags.set(c.id, tag);
+        }
       }
       v.setSize(c.size);
       v.group.visible = !!seen[c.at];
@@ -246,6 +285,7 @@ export class Game {
         this.cityTags.delete(id);
       }
     }
+    this.board!.setBorders(landOwners(s), s.players.map((p) => p.color), seen);
   }
 
   // ================================================================ picking
@@ -280,8 +320,17 @@ export class Game {
     const su = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
     const mine = unitsAt(s, i).filter((u) => u.owner === 0).sort((a, b) => a.id - b.id);
     const city = cityAt(s, i);
-    // a second click on the planned tile goes
-    if (su && this.pending?.to === i) return this.go(su, i);
+    // a second click on the planned tile goes (or attacks)
+    if (su && this.pending?.to === i) return this.pending.attack ? this.attack(su, i) : this.go(su, i);
+    // another people's beans or city, with one of your units picked: plan an attack (or a walk to it)
+    const theirs = this.vis[i] && unitsAt(s, i).some((u) => u.owner !== 0);
+    if (su && (theirs || (city && city.owner !== 0))) {
+      if (isFighter(su)) return this.planAttack(su, i);
+      // a unit that never fights: just show what is there
+      this.sel = { kind: 'tile', at: i };
+      this.pending = null;
+      return this.refresh();
+    }
     // own things on the tile: pick them (cycling through the units, then the city)
     if (mine.length || city?.owner === 0) {
       const order: Sel[] = [...mine.map((u) => ({ kind: 'unit', id: u.id }) as Sel), ...(city?.owner === 0 ? [{ kind: 'city', id: city.id } as Sel] : [])];
@@ -314,14 +363,104 @@ export class Game {
     this.refresh(false);
   }
 
+  /** Plans an attack on tile i, or a walk next to it when it is out of reach. */
+  private planAttack(u: Unit, i: number): void {
+    const s = this.s!, b = this.board!;
+    const city = cityAt(s, i);
+    const owner = unitsAt(s, i).find((x) => x.owner !== 0)?.owner ?? city!.owner;
+    if (!atWar(s, 0, owner)) {
+      this.pending = { to: i, path: [], attack: 'peace' };
+      b.showPath([]);
+      return this.refresh(false);
+    }
+    const guarded = !!defenderAt(s, i, 0);
+    if (u.moves > 1e-6 && (guarded ? inRange(s, u, i) : findPath(s, u, i)?.length === 1)) {
+      this.pending = { to: i, path: [], attack: guarded ? 'fight' : 'walk' };
+      b.showPath([]);
+      return this.refresh(false);
+    }
+    // out of reach: walk to the best tile next to it
+    let best: number[] | null = null;
+    if (guarded) {
+      for (const j of neighbors(i, s.w, s.h)) {
+        const path = j === u.at ? [] : findPath(s, u, j);
+        if (path && (!best || path.length < best.length)) best = path;
+      }
+    } else best = findPath(s, u, i);
+    if (best?.length) return this.plan(u, best.at(-1)!, best);
+    this.hud.toast(u.moves > 1e-6 ? t('toast.noPath') : t('unit.noMoves'), 2);
+  }
+
+  /** Carries out a planned attack (or walk-in), or asks about war first. */
+  private attack(u: Unit, i: number): void {
+    const s = this.s!, kind = this.pending?.attack;
+    this.pending = null;
+    if (kind === 'peace') {
+      const owner = unitsAt(s, i).find((x) => x.owner !== 0)?.owner ?? cityAt(s, i)!.owner;
+      return this.askWar(owner, () => this.planAttack(u, i));
+    }
+    if (kind === 'walk') return this.go(u, i);
+    const f = fight(s, u, i);
+    if (!f) return this.refresh();
+    this.showFight(f);
+    this.fightToast(f);
+    this.afterMoves();
+    this.save();
+    this.autoNext = 0.9;
+    this.refresh();
+  }
+
+  /** The attacker jumps at the tile; the loser runs off in a puff of dust. */
+  private showFight(f: Fight): void {
+    const b = this.board!;
+    const av = this.units.get(f.attacker.id);
+    if (av && (f.attacker.owner === 0 || this.vis[f.from])) av.lunge(b.top(f.at));
+    const lostAt = f.won ? (f.defender.hp <= 0 ? f.at : -1) : f.thrown ? -1 : f.from;
+    if (lostAt >= 0 && (f.attacker.owner === 0 || f.defender.owner === 0 || this.vis[lostAt])) {
+      const p = new Puff(b.top(lostAt));
+      this.puffs.push(p);
+      this.scene.add(p.group);
+    }
+  }
+
+  private fightToast(f: Fight): void {
+    const s = this.s!;
+    const mineA = f.attacker.owner === 0;
+    if (!mineA && f.defender.owner !== 0) return;
+    const other = s.players[mineA ? f.defender.owner : f.attacker.owner];
+    const vars = {
+      unit: t(`unit.${mineA ? f.attacker.kind : f.defender.kind}` as StringKey),
+      enemy: t(`unit.${mineA ? f.defender.kind : f.attacker.kind}` as StringKey),
+      people: the(other.people),
+    };
+    const key = mineA ? (f.won ? 'fight.won' : f.thrown ? 'fight.hit' : 'fight.lost') : f.won ? 'fight.beaten' : f.thrown ? 'fight.hurt' : 'fight.held';
+    this.hud.toast(`<b style="color:${css(other.color)}">●</b> ${t(key as StringKey, vars)}`, 4.5);
+  }
+
+  /** Asks before a war: you start it, everyone remembers. */
+  private askWar(owner: number, then: () => void): void {
+    const p = this.s!.players[owner];
+    this.hud.menu({
+      title: t('war.title', { people: the(p.people) }),
+      html: `<p>${t('war.body', { leader: p.leader })}</p>`,
+      items: [
+        { label: t('war.no'), cls: 'primary', act: () => { this.hud.closeMenu(); this.refresh(); } },
+        { label: t('war.yes'), act: () => { this.hud.closeMenu(); declareWar(this.s!, owner, true); this.save(); this.sync(); then(); } },
+      ],
+      back: () => { this.hud.closeMenu(); this.refresh(); },
+    });
+  }
+
   /** Sends a unit to a tile (over several turns if need be). */
   private go(u: Unit, to: number): void {
     const s = this.s!;
     u.goal = to;
     const before = u.at;
-    const steps = walkToGoal(s, u);
+    const ev: TurnEvent[] = [];
+    const steps = walkToGoal(s, u, ev);
     this.pending = null;
     if (steps.length) this.animate(u, before, steps);
+    for (const e of ev) this.event(e);
     this.afterMoves();
     if (u.moves <= 0 || u.goal >= 0) this.autoNext = 0.25 + steps.length * 0.24;
     this.refresh();
@@ -342,7 +481,7 @@ export class Game {
       if (this.known.has(id)) continue;
       this.known.add(id);
       const p = s.players[id];
-      this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${t('toast.met', { people: p.people, leader: p.leader })}`, 6);
+      this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${t('toast.met', { people: the(p.people), leader: p.leader })}`, 6);
     }
     this.sync();
   }
@@ -423,51 +562,136 @@ export class Game {
   private doEndTurn(): void {
     const s = this.s!;
     this.pending = null;
-    const ev = endTurn(s);
-    // a farm, mine, road, or cleared forest changes the board
-    if (ev.some((e) => e.kind === 'jobDone')) this.rebuildBoard();
+    // the rivals act, then the world moves on
+    const ev = playTurn(s);
+    // a farm, mine, road, or cleared forest you can see changes the board
+    if (ev.some((e) => e.kind === 'jobDone' && e.at !== undefined && s.players[0].seen[e.at])) this.rebuildBoard();
     this.sync();
     for (const e of ev) this.event(e);
     // units with somewhere to go walk on
     for (const u of s.units.filter((x) => x.owner === 0 && x.goal >= 0)) {
       const from = u.at;
-      const steps = walkToGoal(s, u);
+      const more: TurnEvent[] = [];
+      const steps = walkToGoal(s, u, more);
       if (steps.length) this.animate(u, from, steps);
+      for (const e of more) this.event(e);
     }
     this.afterMoves();
     this.save();
+    if (!s.players[0].alive) return;
     this.hud.toast(`<b>${t('toast.turn', { turn: s.turn })}</b>`, 1.6);
     const next = waiting(s).sort((a, b) => a.id - b.id)[0];
     if (next) this.selectUnit(next);
     else this.clearSel();
     if (ev.some((e) => e.kind === 'learned' && e.owner === 0) && !s.players[0].research && available(s.players[0].known).length) {
       this.hud.toast(t('toast.chooseResearch'), 4);
-      this.showResearch();
+      this.enqueue(() => this.showResearch());
     }
   }
 
   /** Rebuilds the board (after tiles changed), keeping the camera where it is. */
   private rebuildBoard(): void {
     const s = this.s!;
-    if (this.board) this.scene.remove(this.board.group);
+    if (this.board) {
+      this.scene.remove(this.board.group);
+      this.board.dispose();
+    }
     this.board = new Board(s);
     this.scene.add(this.board.group);
     this.board.setSeen(s.players[0].seen, true);
   }
 
+  // ---------------------------------------------------------------- messages, one after another
+
+  private enqueue(show: () => void): void {
+    this.queue.push(show);
+    if (!this.hud.menuOpen) this.queue.shift()!();
+  }
+
+  /** Closes a menu and shows whatever waits next. */
+  private menuDone(): void {
+    this.hud.closeMenu();
+    const next = this.queue.shift();
+    if (next) next();
+    else this.refresh();
+  }
+
+  /** A rival leader speaks. */
+  private say(owner: number, text: string, items?: { label: string; cls?: string; act: () => void }[]): void {
+    const p = this.s!.players[owner];
+    this.enqueue(() => this.hud.menu({
+      cls: 'speech',
+      title: `<b class="dot" style="background:${css(p.color)}"></b>${p.leader}`,
+      html: `<p class="who">${p.people}</p><p class="said">${text}</p>`,
+      items: items ?? [{ label: t('msg.ok'), cls: 'primary', act: () => this.menuDone() }],
+      back: items ? undefined : () => this.menuDone(),
+    }));
+  }
+
   private event(e: TurnEvent): void {
     const s = this.s!;
-    if (e.kind === 'learned') {
-      if (e.owner !== 0 || !e.tech) return;
-      const tech = t(`tech.${e.tech}` as StringKey), list = this.opensText(e.tech);
-      this.hud.toast(list ? t('toast.learnedOpens', { tech, list }) : t('toast.learned', { tech }), 6);
-      return;
-    }
-    if (e.kind === 'jobDone') {
-      if (e.owner !== 0 || !e.job) return;
-      const c = s.cities.find((x) => x.id === e.city);
-      this.hud.toast(c && e.job === 'clear' ? t('jobDone.chop', { name: c.name, n: 10 }) : t(`jobDone.${e.job}` as StringKey));
-      return;
+    const P = (id: number | undefined) => s.players[id ?? 0];
+    const dot = (id: number | undefined) => `<b style="color:${css(P(id).color)}">●</b> `;
+    switch (e.kind) {
+      case 'learned': {
+        if (e.owner !== 0 || !e.tech) return;
+        const tech = t(`tech.${e.tech}` as StringKey), list = this.opensText(e.tech);
+        this.hud.toast(list ? t('toast.learnedOpens', { tech, list }) : t('toast.learned', { tech }), 6);
+        return;
+      }
+      case 'jobDone': {
+        if (e.owner !== 0 || !e.job) return;
+        const c = s.cities.find((x) => x.id === e.city);
+        this.hud.toast(c && e.job === 'clear' ? t('jobDone.chop', { name: c.name, n: 10 }) : t(`jobDone.${e.job}` as StringKey));
+        return;
+      }
+      case 'fight':
+        if (e.fight) {
+          this.showFight(e.fight);
+          this.fightToast(e.fight);
+        }
+        return;
+      case 'captured': {
+        const c = s.cities.find((x) => x.id === e.city);
+        if (!c) return;
+        if (e.owner === 0) this.hud.toast(`${dot(e.other)}<b>${t('toast.captured', { name: c.name })}</b>`, 5);
+        else if (e.other === 0) this.hud.toast(`${dot(e.owner)}<b>${t('toast.lostCity', { people: P(e.owner).people, name: c.name })}</b>`, 6);
+        return;
+      }
+      case 'sentHome': {
+        const unit = t(`unit.${e.unit}` as StringKey);
+        if (e.owner === 0) this.hud.toast(`${dot(e.other)}${t('toast.ranHome', { unit, people: the(P(e.other).people) })}`, 4);
+        else if (e.other === 0) this.hud.toast(`${dot(e.owner)}${t('toast.chasedHome', { enemy: unit, people: the(P(e.owner).people) })}`, 4);
+        return;
+      }
+      case 'founded': {
+        const c = s.cities.find((x) => x.id === e.city);
+        if (c && s.players[0].seen[c.at]) this.hud.toast(`${dot(e.owner)}${t('toast.rivalFounded', { people: P(e.owner).people, name: c.name })}`, 4);
+        return;
+      }
+      case 'gone':
+        if (e.owner === 0) this.enqueue(() => this.gameOver());
+        else this.hud.toast(`${dot(e.owner)}<b>${t('toast.gone', { people: P(e.owner).people })}</b>`, 6);
+        return;
+      case 'war': {
+        const threatened = stance(s, e.owner!).notes.some((n) => n.key === 'threat');
+        this.say(e.owner!, t(threatened ? 'msg.war.2' : 'msg.war.1'));
+        return;
+      }
+      case 'threat':
+        this.say(e.owner!, t('msg.threat'));
+        return;
+      case 'warn':
+        this.say(e.owner!, t('msg.warn'));
+        return;
+      case 'peaceOffer': {
+        const r = e.owner!;
+        this.say(r, t('msg.peaceOffer'), [
+          { label: t('msg.peaceYes'), cls: 'primary', act: () => { makePeace(s, r); this.save(); this.sync(); this.menuDone(); } },
+          { label: t('msg.peaceNo'), act: () => { remember(s, r, 'refused'); addMood(s, r, -1); this.save(); this.menuDone(); } },
+        ]);
+        return;
+      }
     }
     const c = s.cities.find((x) => x.id === e.city);
     if (!c || c.owner !== 0) return;
@@ -478,6 +702,60 @@ export class Game {
     else if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
     else if (e.kind === 'built') this.hud.toast(t('toast.built', { name: c.name, unit }));
     else if (e.kind === 'needSize') this.hud.toast(t('toast.needSize', { name: c.name, unit }));
+  }
+
+  private gameOver(): void {
+    const items = [{ label: t('over.new'), cls: 'primary', act: () => this.start(null) }];
+    if (couch?.back) items.push({ label: t('title.back'), cls: '', act: () => this.backToIsland() });
+    this.hud.menu({ cls: 'over', title: t('over.title'), html: `<p>${t('over.body')}</p>`, items });
+  }
+
+  // ---------------------------------------------------------------- the peoples you have met
+
+  private showPeoples(): void {
+    const s = this.s;
+    if (!s || this.demo) return;
+    const met = s.players.filter((p) => p.dip && p.alive && this.known.has(p.id));
+    const cards = met.map((p) => {
+      const d = p.dip!;
+      const mine = power(s, 0), theirs = power(s, p.id);
+      const word = theirs > mine * 1.25 ? 'dip.stronger' : theirs < mine * 0.8 ? 'dip.weaker' : 'dip.even';
+      const notes = [...d.notes].reverse().slice(0, 3).map((n) => `<li>${t(`note.${n.key}` as StringKey)}</li>`).join('');
+      const acts = d.war
+        ? `<button data-dip="peace" data-r="${p.id}">${t('dip.proposePeace')}</button>`
+        : (d.deal ? `<button data-dip="enddeal" data-r="${p.id}">${t('dip.endDeal')}</button>` : `<button data-dip="deal" data-r="${p.id}" class="primary">${t('dip.proposeDeal')}</button>`) +
+          `<button data-dip="war" data-r="${p.id}" class="warbtn">${t('dip.declareWar')}</button>`;
+      return `<div class="people-card ${d.war ? 'atwar' : ''}">` +
+        `<h3><b class="dot" style="background:${css(p.color)}"></b>${p.people} <small>${p.leader}</small></h3>` +
+        `<p class="stance">${d.war ? t('dip.war') : t('dip.peace')} · ${t('dip.mood', { mood: t(`mood.${moodWord(d.mood)}` as StringKey) })} · ${t('dip.strength', { word: t(word as StringKey) })}</p>` +
+        (d.deal ? `<p class="deal">${t('dip.deal')}</p>` : '') +
+        (notes ? `<p class="sub">${t('dip.remembers')}</p><ul>${notes}</ul>` : '') +
+        `<div class="acts">${acts}</div></div>`;
+    }).join('');
+    this.hud.menu({
+      cls: 'peoples', title: t('dip.title'),
+      html: met.length ? cards : `<p>${t('dip.none')}</p>`,
+      items: [{ label: t('dip.close'), act: () => this.menuDone() }], back: () => this.menuDone(),
+    });
+    this.hud.menuRoot.querySelectorAll<HTMLButtonElement>('[data-dip]').forEach((el) => el.addEventListener('click', () => {
+      const r = Number(el.dataset.r), p = s.players[r];
+      const answer = (key: string) => this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${p.leader}: ${t(`answer.${key}` as StringKey)}`, 5);
+      if (el.dataset.dip === 'deal') {
+        const no = dealAnswer(s, r);
+        if (no) answer(no);
+        else { makeDeal(s, r); answer('deal'); }
+      } else if (el.dataset.dip === 'enddeal') endDeal(s, r);
+      else if (el.dataset.dip === 'peace') {
+        const no = peaceAnswer(s, r);
+        if (no) answer(no);
+        else { makePeace(s, r); answer('peace'); }
+      } else if (el.dataset.dip === 'war') {
+        return this.askWar(r, () => this.showPeoples());
+      }
+      this.save();
+      this.sync();
+      this.showPeoples();
+    }));
   }
 
   private setBuild(c: City, id: BuildId): void {
@@ -534,7 +812,7 @@ export class Game {
       }).join('');
       return `<div class="age"><h3>${t(`age.${age}` as StringKey)}</h3>${cards}</div>`;
     }).join('');
-    const back = () => { this.hud.closeMenu(); this.refresh(); };
+    const back = () => this.menuDone();
     this.hud.menu({
       cls: 'research', title: t('research.title'),
       html: `<p class="per">${per === 1 ? t('research.ideas1') : t('research.ideas', { n: per })}</p><div class="ages">${cols}</div>`,
@@ -596,8 +874,10 @@ export class Game {
       `<span class="people"><b style="background:${css(me.color)}"></b>${me.people}${me.leader && me.leader !== 'You' ? ` · ${me.leader}` : ''}</span>` +
       `<span class="turn">${t('top.turn', { turn: s.turn })}</span>` +
       `<span class="cities">${n === 1 ? t('top.city1') : t('top.cities', { n })}</span>` + research +
+      (this.known.size ? `<button class="peoples-btn${s.players.some((p) => p.dip?.war && p.alive) ? ' war' : ''}" title="P">🤝 ${t('top.peoples')}</button>` : '') +
       `<button class="menu-btn" title="Esc">☰</button>`;
     this.hud.top.querySelector('.menu-btn')!.addEventListener('click', () => this.pause());
+    this.hud.top.querySelector('.peoples-btn')?.addEventListener('click', () => this.showPeoples());
     this.hud.top.querySelector('.research-chip')?.addEventListener('click', () => this.showResearch());
 
     const need = this.nextNeed();
@@ -610,6 +890,7 @@ export class Game {
     b.showReach([]);
     b.showCityRange([]);
     b.setSelect(-1);
+    b.setTarget(this.pending?.attack ? this.pending.to : -1);
     const p = this.hud.panel;
     p.hidden = !this.sel;
     if (!this.sel) return;
@@ -645,6 +926,7 @@ export class Game {
         if (list) jobs = `<p class="sub">${t('act.work')}</p><div class="builds jobs">${list}</div>`;
       }
       let status = t('unit.moves', { left: this.movesText(u.moves), all: this.movesText(maxMoves(s, u)) });
+      if (u.hp < 10) status += ` · ${t('unit.hp', { hp: u.hp })}`;
       if (u.job) {
         const job = t(`job.${u.job.kind}` as StringKey);
         status = u.job.left <= 1 ? t('unit.working1', { job }) : t('unit.working', { job, n: u.job.left });
@@ -655,8 +937,8 @@ export class Game {
       }
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${t(`unit.${u.kind}` as StringKey)}</h2>` +
-        `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}</p><p class="status">${status}</p>` +
-        (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') +
+        `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: UNITS[u.kind].attack, d: UNITS[u.kind].defense })}</span>` : ''}</p><p class="status">${status}</p>` +
+        (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') + this.attackHtml(u) +
         `<div class="acts">${acts.join('')}</div>` + jobs;
       p.querySelector('[data-act="found"]')?.addEventListener('click', () => this.found());
       p.querySelector('[data-act="fortify"]')?.addEventListener('click', () => this.fortify());
@@ -700,6 +982,26 @@ export class Game {
     }
   }
 
+  /** What a planned attack will be, in words. */
+  private attackHtml(u: Unit): string {
+    const s = this.s!, pd = this.pending;
+    if (!pd?.attack) return '';
+    const i = pd.to, city = cityAt(s, i);
+    const foe = unitsAt(s, i).find((x) => x.owner !== 0);
+    const owner = foe?.owner ?? city?.owner ?? 0;
+    const people = the(s.players[owner].people);
+    let text: string;
+    if (pd.attack === 'peace') text = t('attack.peace', { people });
+    else if (pd.attack === 'walk') text = foe ? t('attack.chase', { enemy: t(`unit.${foe.kind}` as StringKey), people }) : t('attack.walkIn', { name: city!.name });
+    else {
+      const d = defenderAt(s, i, 0)!;
+      const p = winChance(s, u, i), pct = Math.round(p * 100);
+      const enemy = t(`unit.${d.kind}` as StringKey);
+      text = isThrow(s, u, i) ? t('attack.throw', { enemy, people, pct }) : t('attack.plan', { enemy, people, odds: t(`odds.${oddsOf(p)}` as StringKey), pct });
+    }
+    return `<p class="attack">${text}</p>`;
+  }
+
   private tileHtml(i: number, big = false): string {
     const s = this.s!;
     if (!s.players[0].seen[i]) return `<p class="info">${t('tile.cloud')}</p>`;
@@ -711,8 +1013,14 @@ export class Game {
     const name = t(`terrain.${tile.t}` as StringKey) + (extras ? ` (${extras})` : '');
     const city = cityAt(s, i);
     const who = city && city.owner !== 0 ? `<p class="theirs"><b style="color:${css(s.players[city.owner].color)}">●</b> ${city.name}: ${s.players[city.owner].people}</p>` : '';
+    const land = landOwners(s)[i];
+    const landLine = land > 0 && !city ? `<p class="info">${t('tile.land', { people: the(s.players[land].people) })}</p>` : '';
+    const foes = this.vis[i] ? unitsAt(s, i).filter((u) => u.owner !== 0) : [];
+    const foeLine = foes.length
+      ? `<p class="theirs"><b style="color:${css(s.players[foes[0].owner].color)}">●</b> ${foes.map((u) => t(`unit.${u.kind}` as StringKey) + (u.hp < 10 ? ` (${u.hp}/10)` : '')).join(', ')}</p>`
+      : '';
     const enter = TERRAIN[tile.t].land && TERRAIN[tile.t].move === 0 ? ` · ${t('tile.noEnter')}` : '';
-    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${who}`;
+    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${who}${landLine}${foeLine}`;
   }
 
   // ================================================================ camera and input
@@ -776,7 +1084,14 @@ export class Game {
         // right click: go there at once
         const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
         if (u && i >= 0 && i !== u.at) {
-          if (findPath(this.s, u, i)) this.go(u, i);
+          const s = this.s, c = cityAt(s, i);
+          const theirs = (this.vis[i] && unitsAt(s, i).some((x) => x.owner !== 0)) || (c && c.owner !== 0);
+          if (theirs && isFighter(u)) {
+            // at once: attack when it can, else walk next to it
+            this.planAttack(u, i);
+            if (this.pending?.attack && this.pending.to === i) this.attack(u, i);
+            else if (this.pending) this.go(u, this.pending.to);
+          } else if (findPath(s, u, i)) this.go(u, i);
           else this.hud.toast(t('toast.noPath'), 2);
         }
         return;
@@ -802,6 +1117,7 @@ export class Game {
       else if (e.key === 'f' || e.key === 'F') this.fortify();
       else if (e.key === 'z' || e.key === 'Z') this.wait();
       else if (e.key === 'r' || e.key === 'R') this.showResearch();
+      else if (e.key === 'p' || e.key === 'P') this.showPeoples();
     });
     addEventListener('keyup', (e) => this.held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
     addEventListener('blur', () => this.held.clear());
@@ -853,6 +1169,15 @@ export class Game {
         }
       }
       for (const v of this.cities.values()) v.update(this.time);
+      for (let k = this.puffs.length - 1; k >= 0; k--) {
+        const p = this.puffs[k];
+        p.update(dt);
+        if (!p.alive) {
+          this.scene.remove(p.group);
+          p.dispose();
+          this.puffs.splice(k, 1);
+        }
+      }
       if (this.autoNext > 0) {
         this.autoNext -= dt;
         if (this.autoNext <= 0) {
@@ -914,6 +1239,12 @@ export class Game {
       },
       lookAt: (i: number) => this.lookAt(i, true),
       endTurn: () => this.doEndTurn(),
+      peoples: () => this.showPeoples(),
+      /** Rebuilds the board (tests time it). */
+      rebuild: () => this.rebuildBoard(),
+      /** Redraws after a test changed the state by hand. */
+      redraw: () => { this.sync(); this.afterMoves(); this.refresh(); },
+      vis: (i: number) => this.vis[i],
       tileUnder: (x: number, y: number) => this.tileUnder(x, y),
     };
   }

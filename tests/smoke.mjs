@@ -18,11 +18,16 @@ const bp = (f, ...a) => page.evaluate(([f, a]) => window.__bp[f](...a), [f, a]);
 const st = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__bp.state())));
 const step = (s) => console.log('•', s);
 const fail = (m) => { throw new Error(m); };
-/** Ends turns; when the research picker opens (something was learned), picks the first tech it offers. */
+/** Ends turns; picks research when asked (the first tech offered) and answers rival leaders (their first button). */
 const endTurns = async (n) => {
   for (let k = 0; k < n; k++) {
     await bp('endTurn');
-    if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
+    for (let m = 0; m < 6 && (await bp('menuOpen')); m++) {
+      if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
+      else if (await page.isVisible('.menu.speech')) await page.click('.menu.speech .items button');
+      else if (await page.isVisible('.menu.over')) fail('the game ended');
+      else break;
+    }
   }
 };
 
@@ -163,6 +168,75 @@ try {
   await bp('lookAt', field);
   await page.waitForTimeout(500);
   await snap('farm');
+
+  step('a Fava stick-bean next to yours: war, odds, a fight');
+  const duel = await page.evaluate(() => {
+    const s = window.__bp.state();
+    const city = s.cities.find((c) => c.owner === 0);
+    const w = s.w, r0 = Math.floor(city.at / w), c0 = city.at % w;
+    const ring = (at) => {
+      const r = Math.floor(at / w), c = at % w, odd = r & 1;
+      return [[1, 0], [-1, 0], [odd ? 1 : 0, -1], [odd ? 0 : -1, -1], [odd ? 1 : 0, 1], [odd ? 0 : -1, 1]]
+        .map(([dc, dr]) => (r + dr) * w + c + dc).filter((i) => i >= 0 && i < s.tiles.length);
+    };
+    const open = (i) => s.tiles[i] && ['meadow', 'plains', 'forest', 'hills', 'desert'].includes(s.tiles[i].t) && !s.cities.some((c) => c.at === i) && !s.units.some((u) => u.at === i);
+    void r0; void c0;
+    for (const a of ring(city.at)) {
+      if (!open(a)) continue;
+      const b = ring(a).find((j) => j !== city.at && open(j));
+      if (b === undefined) continue;
+      for (const i of [a, b]) { s.tiles[i].t = 'plains'; s.tiles[i].river = false; }
+      const mk = (owner, at) => ({ id: s.nextId++, owner, kind: owner === 0 ? 'crawler' : 'stick', at, moves: owner === 0 ? 2 : 1, hp: 10, fortified: false, skip: false, goal: -1, job: null });
+      const mine = mk(0, a), theirs = mk(2, b);
+      s.units.push(mine, theirs);
+      return { mine: mine.id, theirs: theirs.id, a, b };
+    }
+    return null;
+  });
+  if (!duel) fail('no room for a duel next to the city');
+  await bp('redraw');
+  await bp('lookAt', duel.a);
+  await page.waitForTimeout(400);
+  const ap = await bp('screenOf', duel.a);
+  for (let k = 0; k < 5 && (await bp('sel'))?.id !== duel.mine; k++) await page.mouse.click(ap.x, ap.y);
+  if ((await bp('sel'))?.id !== duel.mine) fail('could not pick the crawler');
+  const bpos = await bp('screenOf', duel.b);
+  await page.mouse.click(bpos.x, bpos.y);
+  await page.waitForTimeout(200);
+  if (!/at peace/.test(await page.textContent('.panel'))) fail('the panel should say you are at peace');
+  await page.mouse.click(bpos.x, bpos.y);
+  await page.waitForSelector('.menu .card h1');
+  if (!/War with/.test(await page.textContent('.menu h1'))) fail('a second click should ask about war');
+  await snap('war-question');
+  await page.click('.menu .items button:nth-child(2)');
+  await page.waitForTimeout(300);
+  s = await st();
+  if (!s.players[2].dip.war) fail('war not declared');
+  const panelText = await page.textContent('.panel');
+  if (!/likely win|risky|likely loss/.test(panelText)) fail(`odds not shown: ${panelText}`);
+  await snap('attack-odds');
+  await page.mouse.click(bpos.x, bpos.y);
+  await page.waitForTimeout(350);
+  await snap('fight');
+  s = await st();
+  const left = [duel.mine, duel.theirs].filter((id) => s.units.some((u) => u.id === id));
+  if (left.length !== 1) fail(`one of the two should be gone: ${left}`);
+  await page.waitForTimeout(900);
+
+  step('the peoples card');
+  await page.keyboard.press('p');
+  await page.waitForSelector('.menu.peoples');
+  const cards = await page.$$eval('.people-card', (els) => els.map((e) => e.textContent));
+  if (!cards.some((c) => /Fava/.test(c) && /At war/.test(c))) fail(`the Fava Folk should show at war: ${cards}`);
+  await snap('peoples');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  if (await bp('menuOpen')) fail('Esc should close the peoples card');
+
+  step('a few turns at war');
+  await endTurns(4);
+  s = await st();
+  await snap('war-turns');
 
   step('reload continues the game');
   await page.reload();

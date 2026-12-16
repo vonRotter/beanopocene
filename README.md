@@ -8,7 +8,7 @@ It is a guest game of [Couch Party Island](https://vonrotter.github.io/couch/): 
 cabinet with the island's profile, saves per profile, and has a way back. The design, the owner's decisions,
 and the milestone plan are in [`docs/design.md`](docs/design.md).
 
-## State: research and building (milestone 2)
+## State: rivals, fights, and peoples (milestone 3)
 
 What works now:
 
@@ -16,24 +16,27 @@ What works now:
   marsh, desert, snow, and bonus tiles (berries, fish, clay, stone). The unexplored map is under clouds.
 - Your people start with a seeder, a scout, and a stick-bean. Move them (a path is shown first; click again to
   go; walks over several turns carry on by themselves), found cities, and choose what each city builds.
-- Cities grow with food and build with work. A city works one ring of tiles around it (two from size 4),
-  picking the best free ones. A seeder takes one person, so it needs a city of size 2. A finished build
-  does not repeat: the city waits for the next choice, so units only appear when you ask for them.
-- Research: cities make ideas; 20 techs in three ages (Sprout, Steam, Spark) open new units, buildings,
-  and Gardener work. The picker (R, or the bulb in the top bar) shows every tech, what it needs, and what
-  it opens.
-- Buildings: Granary, Workshop, Leaf Library, Walls, Factory, and Wind and Sun Farm.
-- The Gardener builds farms, mines, and roads, clears forests (the work goes to the nearest city), and
-  plants new ones. Roads cost a third of a move; Rails add a move to every land unit.
-- The big button asks for what is missing, in order: research, a city with nothing to build, units that
-  want orders, then the end of the turn.
-- The two rival peoples (the Lima League and the Fava Folk) have their first cities on the map to be found.
-  They research but do not act yet.
-- The game saves at every turn, per Couch profile, and continues after a reload. Saves from the early
-  build load and are brought up to date.
+- Cities grow with food and build with work. A finished build does not repeat: the city waits for the next
+  choice, so units only appear when you ask for them.
+- Research: 20 techs in three ages (Sprout, Steam, Spark) open units, buildings, and Gardener work (R, or the
+  bulb in the top bar). Buildings: Granary, Workshop, Leaf Library, Walls, Factory, Wind and Sun Farm.
+- The Gardener builds farms, mines, and roads, clears forests, and plants new ones.
+- Borders: each city claims the land around it (one ring, two from size 3, three from size 6), drawn in its
+  people's colour. Cities work only their own people's land; no city can be founded in another's.
+- Two rival peoples think for themselves: they explore with a Scout, found cities, research, build, work their
+  land, and guard their cities. Lady Lima's League is slow to war and likes trade; Old Fava's Folk spread fast
+  and take chances. They have the same rules as you (no extra work or ideas) and see only what they have seen.
+- Fights: pick a fighter and click an enemy to see the odds in words ("likely win", "risky", "likely loss"),
+  click again to attack. A beaten bean runs home in a puff of dust. Slingers throw from two tiles away. Beans
+  that never fight (Seeders, Scouts, Gardeners) run home from enemy fighters; an empty city at war is taken.
+- Peoples (P, or the button in the top bar): peace or war, mood, what each rival remembers, trade deals, peace
+  offers. A rival warns you about fighters in its land, and threatens before a war of strength. Meeting a
+  people shows each side where the other's capital is.
+- The game saves at every turn, per Couch profile, and continues after a reload. Older saves are brought up
+  to date.
 
-Next, in order (from the design): the rivals (thinking, combat, diplomacy), the planet's health, wonders
-and the two victories, then Sprout's step-by-step help.
+Next, in order (from the design): the planet's health, wonders and the two victories, then Sprout's
+step-by-step help and difficulty levels.
 
 ## Controls
 
@@ -44,8 +47,10 @@ and the two victories, then Sprout's step-by-step help.
 | Look around | drag, or WASD / arrow keys; mouse wheel zooms |
 | Next thing to do, or end the turn | Space or Enter (or the button) |
 | Next unit | Tab |
+| Attack | pick a fighter, click an enemy (odds are shown), click again |
 | Found a city / fortify / wait | B / F / Z |
 | Research | R (or the bulb in the top bar) |
+| Peoples (peace, war, trade) | P (or the button in the top bar) |
 | Pause | Esc |
 
 ## Run it

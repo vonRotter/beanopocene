@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import type { UnitKind } from '../rules/units';
 import { geo, mesh, ownToon, shade, toon } from './look';
 
+const HPBG = () => geo('hpBg', () => new THREE.BoxGeometry(0.36, 0.06, 0.01));
+const HPFILL = () => geo('hpFill', () => new THREE.BoxGeometry(0.32, 0.035, 0.012));
 const BODY = () => geo('beanBody', () => new THREE.CapsuleGeometry(0.13, 0.15, 6, 14));
 const EYE = () => geo('eye', () => new THREE.SphereGeometry(0.038, 10, 8));
 const PUPIL = () => geo('pupil', () => new THREE.SphereGeometry(0.021, 8, 6));
@@ -29,6 +31,11 @@ export class UnitView {
   /** How high the bean sits (riding a machine). */
   private lift = 0;
   readonly base: THREE.Mesh;
+  /** A health bar over the head, shown when the bean is hurt. */
+  private readonly hpBar = new THREE.Group();
+  private readonly hpFill: THREE.Mesh;
+  /** The tile the bean was last placed on (to notice moves made elsewhere, such as the rivals'). */
+  tile = -1;
 
   constructor(readonly id: number, readonly kind: UnitKind, color: number) {
     this.group.add(this.body);
@@ -39,6 +46,13 @@ export class UnitView {
     this.group.add(this.base);
     const b = mesh(BODY(), skin, 0, 0.06 + 0.13 + 0.075, 0);
     this.body.add(b);
+    const bg = mesh(HPBG(), toon(0x2b2440), 0, 0, 0);
+    this.hpFill = mesh(HPFILL(), toon(0x3ddc97, { emissive: 0x0a3a20 }), 0, 0, 0.004);
+    bg.castShadow = this.hpFill.castShadow = false;
+    this.hpBar.add(bg, this.hpFill);
+    this.hpBar.position.set(0, 0.66, 0);
+    this.hpBar.visible = false;
+    this.group.add(this.hpBar);
     for (const s of [-1, 1]) {
       this.body.add(mesh(FOOT(), toon(shade(color, 0.6)), s * 0.06, 0.04, 0.02));
       const e = mesh(EYE(), toon(0xffffff), s * 0.05, 0.33, 0.105);
@@ -138,6 +152,22 @@ export class UnitView {
     return this.hops.length > 0;
   }
 
+  /** A quick jump toward a tile and back (an attack). */
+  lunge(toward: THREE.Vector3): void {
+    const home = this.hops.length ? this.hops[this.hops.length - 1].to.clone() : this.group.position.clone();
+    const mid = home.clone().lerp(toward, 0.45);
+    this.hopTo([mid, home]);
+  }
+
+  /** Health out of 10: a bar over the head while hurt. */
+  setHp(hp: number): void {
+    this.hpBar.visible = hp < 10;
+    const k = Math.max(0.05, hp / 10);
+    this.hpFill.scale.x = k;
+    this.hpFill.position.x = -0.16 * (1 - k);
+    (this.hpFill.material as THREE.MeshToonMaterial).color.setHex(hp >= 7 ? 0x3ddc97 : hp >= 4 ? 0xffc93c : 0xff5d73);
+  }
+
   update(dt: number, time: number, selected: boolean): void {
     const h = this.hops[0];
     if (h) {
@@ -214,5 +244,45 @@ export class CityView {
 
   update(time: number): void {
     this.flag.rotation.y = Math.sin(time * 2.2 + this.id) * 0.25;
+  }
+}
+
+const DUST = () => geo('dust', () => new THREE.IcosahedronGeometry(0.09, 0));
+
+/** A puff of dust where a beaten bean ran off (it fades by itself; done when `alive` is false). */
+export class Puff {
+  readonly group = new THREE.Group();
+  private t = 0;
+  private readonly bits: { m: THREE.Mesh; v: THREE.Vector3 }[] = [];
+  private readonly mat = new THREE.MeshToonMaterial({ color: 0xe8dcc0, transparent: true, opacity: 0.9 });
+
+  constructor(at: THREE.Vector3) {
+    this.group.position.copy(at);
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * Math.PI * 2;
+      const m = new THREE.Mesh(DUST(), this.mat);
+      m.position.set(Math.cos(a) * 0.08, 0.12 + (k % 3) * 0.06, Math.sin(a) * 0.08);
+      this.bits.push({ m, v: new THREE.Vector3(Math.cos(a) * 0.9, 0.5 + (k % 3) * 0.25, Math.sin(a) * 0.9) });
+      this.group.add(m);
+    }
+  }
+
+  get alive(): boolean {
+    return this.t < 0.9;
+  }
+
+  update(dt: number): void {
+    this.t += dt;
+    const k = this.t / 0.9;
+    for (const b of this.bits) {
+      b.m.position.addScaledVector(b.v, dt);
+      b.v.multiplyScalar(1 - dt * 3);
+      b.m.scale.setScalar(1 + k * 1.6);
+    }
+    this.mat.opacity = Math.max(0, 0.9 * (1 - k));
+  }
+
+  dispose(): void {
+    this.mat.dispose();
   }
 }

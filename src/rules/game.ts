@@ -218,6 +218,14 @@ export function reveal(s: GameState, player: number, at: number, radius: number)
   return fresh;
 }
 
+/** Tiles a people sees right now: around its units (their sight) and its cities (two rings). */
+export function vision(s: GameState, p: number): Uint8Array {
+  const out = new Uint8Array(s.w * s.h);
+  for (const u of s.units) if (u.owner === p) for (const j of within(u.at, sight(s, u), s.w, s.h)) out[j] = 1;
+  for (const c of s.cities) if (c.owner === p) for (const j of within(c.at, 2, s.w, s.h)) out[j] = 1;
+  return out;
+}
+
 /** Why a seeder cannot found a city here, or null when it can. */
 export function foundProblem(s: GameState, u: Unit): string | null {
   if (u.kind !== 'seeder') return 'notSeeder';
