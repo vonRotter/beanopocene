@@ -6,7 +6,8 @@ import { neighbors, tileDist, within } from './hex';
 import { landOwners } from './borders';
 import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
 import { isFighter, sendHome, type Fight } from './combat';
-import { atWar, deals, newStance } from './diplomacy';
+import { atWar, breakPacts, deals, newStance } from './diplomacy';
+import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn } from './planet';
 import type { BuildId, City, GameState, Player } from './state';
 import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
@@ -40,7 +41,7 @@ export const EAT = 2;
 export function newGame(seed: number, me: { leader: string; color: number }): GameState {
   const world = generate(seed);
   const s: GameState = {
-    v: 3, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
+    v: 4, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
   };
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
@@ -457,6 +458,8 @@ function finishJob(s: GameState, u: Unit, job: Job): TurnEvent {
   else if (job === 'clear') {
     tile.t = 'plains';
     tile.imp = null;
+    delete tile.was;
+    addHealth(s, -CLEAR_HARM);
     const near = s.cities.filter((c) => c.owner === u.owner && tileDist(c.at, u.at, s.w) <= 3).sort((a, b) => tileDist(a.at, u.at, s.w) - tileDist(b.at, u.at, s.w))[0];
     if (near) {
       near.work += CLEAR_WORK;
@@ -465,6 +468,8 @@ function finishJob(s: GameState, u: Unit, job: Job): TurnEvent {
   } else if (job === 'plant') {
     tile.t = 'forest';
     tile.imp = null;
+    delete tile.was;
+    addHealth(s, PLANT_HEAL);
   }
   return ev;
 }
@@ -474,7 +479,8 @@ function finishJob(s: GameState, u: Unit, job: Job): TurnEvent {
 export interface TurnEvent {
   kind:
     | 'grew' | 'starved' | 'built' | 'needSize' | 'learned' | 'jobDone' | 'idle'
-    | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat';
+    | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
+    | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -539,6 +545,8 @@ export function endTurn(s: GameState): TurnEvent[] {
       c.work -= cost;
       c.blds.push(c.build);
       ev.push({ kind: 'built', city: c.id, building: c.build });
+      // your Factory under a Green Pact breaks it
+      if (c.build === 'factory' && c.owner === 0 && breakPacts(s)) ev.push({ kind: 'pactBroken', city: c.id, owner: 0 });
     }
     // a finished build never repeats on its own (no crowds of units nobody asked for): the city waits for a choice
     c.build = null;
@@ -563,6 +571,7 @@ export function endTurn(s: GameState): TurnEvent[] {
     if (u.hp < 10) u.hp = Math.min(10, u.hp + (home ? 3 : u.fortified ? 2 : 1));
   }
   updateAlive(s, ev);
+  for (const e of planetTurn(s)) ev.push({ kind: e.kind, city: -1, at: e.at, other: e.stage });
   s.turn++;
   return ev;
 }
@@ -624,5 +633,11 @@ export function migrate(raw: unknown): GameState | null {
     for (const p of s.players) if (!p.human) p.dip ??= newStance(s.turn);
     (s as { v: number }).v = 3;
   }
-  return s.v === 3 ? s : null;
+  if ((s.v as number) === 3) {
+    s.health ??= 100;
+    s.stage ??= 0;
+    for (const p of s.players) if (p.dip) p.dip.pact ??= false;
+    (s as { v: number }).v = 4;
+  }
+  return s.v === 4 ? s : null;
 }

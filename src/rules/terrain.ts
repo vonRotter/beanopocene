@@ -46,6 +46,9 @@ export interface Tile {
   /** A Gardener's farm or mine. */
   imp: 'farm' | 'mine' | null;
   road: boolean;
+  /** What the tile was before the planet's health changed it (a dry year or the sea); it turns back as health
+   * returns. */
+  was?: Terrain;
 }
 
 export interface Yield {

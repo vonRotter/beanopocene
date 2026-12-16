@@ -47,6 +47,8 @@ export interface Stance {
   warned: number;
   /** Last turn it offered or was asked for peace or a deal (it waits a while before the next). */
   asked: number;
+  /** A Green Pact with you: neither builds new Factories. */
+  pact: boolean;
 }
 
 export interface City {
@@ -68,7 +70,11 @@ export interface City {
 }
 
 export interface GameState {
-  v: 3;
+  v: 4;
+  /** The planet's health, 100 (fresh) to 0 (see planet.ts). */
+  health: number;
+  /** The last health stage announced (0 to 3). */
+  stage: number;
   /** The random generator's state (fights and the rivals' choices), saved with the game. */
   rng: number;
   seed: number;

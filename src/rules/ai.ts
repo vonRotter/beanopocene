@@ -30,11 +30,15 @@ interface Mind {
   peace: number;
   /** Buildings, most wanted first. */
   builds: BuildingKind[];
+  /** Cares for the planet: plants forests, offers a Green Pact. */
+  green: boolean;
 }
 
 const MINDS: Record<number, Mind> = {
-  1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, builds: ['granary', 'library', 'workshop', 'walls', 'windsun', 'factory'] },
-  2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, builds: ['workshop', 'walls', 'granary', 'library', 'factory', 'windsun'] },
+  1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, green: true,
+    builds: ['granary', 'library', 'park', 'workshop', 'walls', 'windsun', 'recycler', 'factory'] },
+  2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, green: false,
+    builds: ['workshop', 'walls', 'factory', 'granary', 'library', 'windsun', 'park', 'recycler'] },
 };
 const mind = (r: number): Mind => MINDS[r] ?? MINDS[2];
 
@@ -94,8 +98,9 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
       // quiet years mend things, and a deal keeps them warm
       if (d.mood < (d.deal ? 4 : 2)) addMood(s, r, 1);
     }
-    // a war for being stronger comes with a threat first, and only if it is still stronger some turns later
-    const stronger = s.turn >= 40 && power(s, r) >= 1.5 * power(s, 0);
+    // a war for being stronger comes with a threat first, and only if it is still stronger some turns later.
+    // A Green Pact holds that back: only real anger breaks it.
+    const stronger = !d.pact && s.turn >= 40 && power(s, r) >= 1.5 * power(s, 0);
     const threatened = d.notes.some((n) => n.key === 'threat' && s.turn - n.turn >= 8 && s.turn - n.turn <= 20);
     if (stronger && !threatened && !d.notes.some((n) => n.key === 'threat' && s.turn - n.turn <= 20) && roll(s) < m.bold) {
       remember(s, r, 'threat');
@@ -104,6 +109,14 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
     if ((d.mood <= m.warMood || (stronger && threatened)) && s.turn - d.since >= 10) {
       declareWar(s, r, false);
       ev.push({ kind: 'war', city: -1, owner: r });
+    } else if (!d.pact && s.turn - d.asked >= 25 && s.turn >= 30 && d.notes.filter((n) => n.key === 'pactNo').length < 2) {
+      // a Green Pact: the Lima League offers one to a friend once the planet starts to suffer; the Fava Folk only
+      // when the haze is plain to see. Told no twice, it stops asking (you can still ask).
+      const willing = m.green ? d.mood >= 1 && s.health < 95 : s.health < 50 && d.mood >= 0;
+      if (willing) {
+        d.asked = s.turn;
+        ev.push({ kind: 'pactOffer', city: -1, owner: r });
+      }
     }
   } else if (s.turn - d.since >= 8 && s.turn - d.asked >= 10) {
     const losing = power(s, r) < 0.8 * power(s, 0) || !s.cities.some((c) => c.owner === r && c.orig === r && c.capital);
@@ -148,7 +161,9 @@ function chooseBuild(s: GameState, c: City): BuildId | null {
   if (c.size >= 2 && seeders === 0 && n < m.cities && siteFor(s, r, c.at) >= 0) return 'seeder';
   const gardeners = mine.filter((u) => u.kind === 'gardener').length;
   if (opts.includes('gardener') && gardeners < Math.ceil(n / 2)) return 'gardener';
-  for (const b of m.builds) if (opts.includes(b)) return b;
+  // a Green Pact means no new Factories
+  const pact = stance(s, r).pact;
+  for (const b of m.builds) if (opts.includes(b) && !(b === 'factory' && pact)) return b;
   return null;
 }
 
@@ -261,6 +276,21 @@ function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
         bd = d;
         best = j;
       }
+    }
+  }
+  if (best < 0 && mind(r).green && s.health < 90) {
+    // nothing to farm or mine: plant a forest on land no city works
+    const worked = new Set(s.cities.flatMap((c) => [c.at, ...cityWork(s, c, land).tiles]));
+    const spot = within(u.at, 6, s.w, s.h)
+      .filter((j) => land[j] === r && !worked.has(j) && !busy.has(j) && (s.tiles[j].t === 'meadow' || s.tiles[j].t === 'plains'))
+      .sort((a, b) => tileDist(u.at, a, s.w) - tileDist(u.at, b, s.w))[0];
+    if (spot !== undefined) {
+      if (u.at !== spot) {
+        u.goal = spot;
+        walkToGoal(s, u, ev);
+      }
+      if (u.at === spot) startJob(s, u, 'plant');
+      return;
     }
   }
   if (best < 0) {
