@@ -183,6 +183,57 @@ and offer only then. A rival waits 25 turns between offers and stops after two r
 ask. Building a Factory under a pact ends every pact: mood −4 with pact holders, −1 with the others, and a
 note they all keep. A rival under a pact does not start a war of strength (anger still can).
 
+## Planet projects
+
+Late in the game the planet's fate is mostly set by Factories already built, and a player who wants the care
+win had little to do but wait. Planet projects give that player things to build, each one visible.
+
+Each is built like a building, once per people and in one city at a time, and then works for the whole people.
+They are listed first in the city's build choices, the planet card lists them, and each is worth 5 points.
+Numbers live in `src/rules/projects.ts`.
+
+| Project | Opened by | Cost | What it does | Where you see it |
+|---|---|---|---|---|
+| River Clean-up | Medicine (Steam) | 180 | dried and flooded land in your borders turns back at once; +3 health | the tiles change |
+| Seed Drones | Spark | 220 | up to 8 forests on open meadow or plains in your borders (not worked tiles), +0.4 each | new forests |
+| Sun Roofs | Wind and Sun | 240 | +0.02 health a turn for each of your cities | solar panels on the houses |
+| Smoke Catchers | Cleaner Cities | 200 | your Factories make half the smoke | a white cap, paler smoke |
+
+**Retire the Factory.** A city with a Factory can close it for good: it loses the Factory's work and stops its
+smoke, and can never build one again. It is a choice the player makes in the city panel, which says what is
+lost and what is saved (smoke per 10 turns) before asking. A retired Factory stays on the city, quiet, with
+ivy and a tree on the chimney. Lady Lima's League retires its Factories when it holds the World Garden and
+health is below 75, or when health is below 30. Old Fava's Folk never do.
+
+**The World Garden waits.** A finished Garden with health below 75 does not win yet. The top bar shows
+"🌷 75", the city and the planet card say what it waits for and how fast health is moving, and the Garden
+shows buds instead of flowers. The care win comes on the first turn health is 75 or more.
+
+**Keep working.** Every new Gardener has Keep working on (K, or the button in its panel; older saves load with
+it off). A Gardener with no orders finds work by itself each turn, using the rivals' Gardener thinking: farms
+and mines on tiles its cities work, then a road toward the nearest own city, then a new forest while health is
+below 90, never next to a city. It never clears a forest, and it never asks for orders, so turns stay quiet.
+Ordering it yourself always comes first.
+
+**The rivals.** Lady Lima builds every project, early in her list. Old Fava builds only River Clean-up, late.
+
+### How it played (simulator, 30 seeds a setting, 200 turns)
+
+Before and after this change, with the player's side played by the computer:
+
+| | Before | After |
+|---|---|---|
+| Turns from the Garden to the care win (builder player, median) | 27 (1 in 10 games: 57 or more) | 0 (1 in 10: 26 or more) |
+| The same, expander player | 55 | 15 |
+| Health at turns 100 / 125 / 150 (builder player) | 65 / 43 / 46 | 77 / 61 / 73 |
+| Wins (builder player) | you care 17, Lima care 9, Fava points 3, you points 1 | you care 24, Lima care 6 |
+| Wins (expander player) | you points 16, Lima care 8, Lima points 5, Fava points 1 | Lima care 27, you points 2, Fava points 1 |
+| Gardener prompts per 100 turns | 66–73 | 0 |
+| City-turns after turn 120 with nothing left to build | 95% | 89% |
+
+The care win now comes sooner and more often, also for Lady Lima against a player who builds Factories. A
+long wait still happens when a rival's Factories keep health low after the player has built every project.
+
 ## Diplomacy (simple)
 
 Each rival is at **peace** or at **war** with you. From peace, you can propose a **trade deal**
@@ -246,10 +297,11 @@ One of each in the world; the first people to finish one gets it.
 
 ## Winning
 
-- **Care victory:** learn Living Planet and build the World Garden while planet health is 75 or more.
+- **Care victory:** learn Living Planet and build the World Garden, and have planet health 75 or more (a
+  Garden built earlier waits for it).
 - **Conquest victory:** hold every rival's first city (its capital).
-- At turn 200, the game ends with a score: 2 a city, 1 a person, 2 a tech, 10 a wonder, and the planet's
-  health / 4 (the same for everyone).
+- At turn 200, the game ends with a score: 2 a city, 1 a person, 2 a tech, 10 a wonder, 5 a planet project,
+  and the planet's health / 4 (the same for everyone).
 - Any people can win, the rivals too. After a win, the game can go on (the win is told once).
 - The ways to win, the points, and the wonders of the world are on one card (V, or the trophy in the top
   bar).
@@ -294,7 +346,7 @@ get a head start in work and ideas).
 - **Mouse:** click a unit or a city to select it; click a tile to move there (a path is shown
   first; a second click confirms); drag or use the edges to pan; wheel to zoom.
 - **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
-  needs orders; F fortify, B found a city, Z wait, U upgrade, M sound.
+  needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working, M sound.
 - **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
 
 ## Look

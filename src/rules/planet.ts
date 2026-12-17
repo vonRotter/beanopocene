@@ -1,6 +1,7 @@
 // The planet's health (docs/design.md, "The footprint"): one meter for the whole planet, from 100 (fresh) to 0, that
 // every people moves. Big cities, mines, factories, steam machines, and cleared forests lower it; standing and new
-// forests, Parks, Wind and Sun Farms, and Recyclers raise it. When it falls, the land changes gently (dry years,
+// forests, Parks, Wind and Sun Farms, Recyclers, and a people's Sun Roofs raise it (Smoke Catchers halve a Factory's
+// smoke; the one-time planet projects are in projects.ts). When it falls, the land changes gently (dry years,
 // rising seas, storms) and never makes anyone lose by itself; when it is above 70 again, the land slowly heals.
 
 import { tileDist, within, neighbors } from './hex';

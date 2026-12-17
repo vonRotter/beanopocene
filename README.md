@@ -31,6 +31,9 @@ What works now:
 - Research: 20 techs in three ages (Sprout, Steam, Spark) open units, buildings, and Gardener work (R, or the
   bulb in the top bar). Buildings: Granary, Workshop, Leaf Library, Walls, Park, Factory, Wind and Sun Farm, Recycler.
 - The Gardener builds farms, mines, and roads, clears forests, and plants new ones.
+- Keep working (K, on for every new Gardener): a Gardener with no orders finds work by itself each turn, near
+  its own cities: farms and mines on worked land, then roads, then new forests while the planet is below 90.
+  It never clears a forest, and it does not ask for orders.
 - Borders: each city claims the land around it (one ring, two from size 3, three from size 6), drawn in its
   people's colour. Cities work only their own people's land; no city can be founded in another's.
 - Two rival peoples think for themselves: they explore with a Scout, found cities, research, build, work their
@@ -59,6 +62,17 @@ What works now:
 - Six wonders, one of each in the world: the Great Pod, the Lantern Tower, the Story Tree, the Clockwork
   Hall, the Seed Vault, and the World Garden. The rivals race for them too, and a finished wonder shows on its
   city.
+- Planet projects (late Steam Age and Spark Age): four one-time works, each built once per people, in one city:
+  River Clean-up (Medicine: dried and flooded land in your borders turns back, +3 health), Seed Drones (Spark:
+  up to 8 new forests on open land in your borders), Sun Roofs (Wind and Sun: solar panels on every house, a
+  little healing from each city every turn), and Smoke Catchers (Cleaner Cities: half the smoke from your
+  Factories, a white cap on the chimney). They are listed first in the city's build choices and on the planet
+  card, and each is worth 5 points.
+- Retire the Factory: a city with a Factory can close it for good (a button in the city panel; it asks first
+  and shows the work lost and the smoke saved). The Factory goes quiet and grows ivy. Lady Lima's League
+  retires its Factories when the planet is low or it holds the World Garden; Old Fava's Folk never do.
+- A finished World Garden waits for the planet: if health is below 75 the care win waits (the top bar shows
+  "🌷 75", the planet card says how fast health is moving), and it comes on the first turn health reaches 75.
 - Three ways to win, for every people: by care (the World Garden while the planet's health is 75 or more),
   by conquest (every other people's first city), or by points after turn 200. The ways to win card (V) shows
   how far each one is.
@@ -79,6 +93,7 @@ Next (from the design): Sprout's step-by-step help, difficulty levels, sound, an
 | Next unit | Tab |
 | Attack | pick a fighter, click an enemy (odds are shown), click again |
 | Found a city / fortify / wait | B / F / Z |
+| A Gardener keeps working by itself, or not | K |
 | Upgrade an old fighter (in a city) | U |
 | Into a boat / off a boat | pick a bean, click its boat next to the shore; from the boat, click land next to it |
 | Research | R (or the bulb in the top bar) |
