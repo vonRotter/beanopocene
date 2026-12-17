@@ -250,6 +250,65 @@ try {
   if (s.turn !== turnNow || s.cities.filter((c) => c.owner === 0).length !== 1 || !s.tiles.some((t) => t.imp === 'farm')) fail('save not loaded');
   await snap('continued');
 
+  step('the planet gets sick: a stage message, the planet card, the city line');
+  const cityAt = await page.evaluate(() => {
+    const s = window.__bp.state();
+    const c = s.cities.find((x) => x.owner === 0);
+    c.size = 8;
+    c.blds.push('factory', 'windsun', 'park', 'recycler');
+    s.health = 51.5;
+    s.stage = 0;
+    return c.at;
+  });
+  await bp('redraw');
+  await bp('lookAt', cityAt);
+  await bp('endTurn');
+  await page.waitForSelector('.menu.planet-msg');
+  if (!/getting sick/.test(await page.textContent('.menu.planet-msg'))) fail('the stage message should say the planet is getting sick');
+  await snap('planet-stage');
+  await page.click('.menu.planet-msg .items button:nth-child(2)');
+  await page.waitForSelector('.menu.planet');
+  const card = await page.textContent('.menu.planet');
+  if (!/Health: \d+ of 100/.test(card) || !/You/.test(card) || !/Forests/.test(card)) fail(`planet card incomplete: ${card}`);
+  await snap('planet-card');
+  await page.keyboard.press('Escape');
+  for (let m = 0; m < 6 && (await bp('menuOpen')); m++) {
+    if (await page.isVisible('.menu.speech')) await page.click('.menu.speech .items button');
+    else if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
+    else break;
+  }
+  if (!/Planet \d+/.test(await page.textContent('.top'))) fail('the planet chip should be in the top bar');
+  const cpos = await bp('screenOf', cityAt);
+  // Shift: pick what is on the tile instead of walking the picked unit there
+  await page.keyboard.down('Shift');
+  for (let k = 0; k < 8 && (await bp('sel'))?.kind !== 'city'; k++) await page.mouse.click(cpos.x, cpos.y);
+  await page.keyboard.up('Shift');
+  if (!/Planet: .* every 10 turns/.test(await page.textContent('.panel'))) fail('the city panel should show its footprint');
+  await page.mouse.move(cpos.x, cpos.y);
+  for (let k = 0; k < 6; k++) await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(1200);
+  await snap('city-props');
+
+  step('a very sick sky');
+  await page.evaluate(() => { window.__bp.state().health = 25; });
+  for (let k = 0; k < 6; k++) await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(3000);
+  await snap('sick-sky');
+  await page.evaluate(() => { window.__bp.state().health = 51; });
+
+  step('a Green Pact offer');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  if (await bp('menuOpen')) await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__bp.event({ kind: 'pactOffer', owner: 1, city: -1 }));
+  await page.waitForSelector('.menu.speech');
+  if (!/Green Pact/.test(await page.textContent('.menu.speech'))) fail('the pact offer should name the Green Pact');
+  await snap('pact-offer');
+  await page.click('.menu.speech .items button');
+  await page.waitForTimeout(200);
+  s = await st();
+  if (!s.players[1].dip.pact) fail('accepting should make a pact');
+
   step('zoomed out');
   await page.mouse.move(640, 360);
   for (let k = 0; k < 8; k++) await page.mouse.wheel(0, 300);

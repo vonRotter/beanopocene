@@ -129,12 +129,38 @@ What happens when it falls (gentle, never a loss on its own, always reversible):
 | below 50 | rising seas: low coast tiles turn to marsh; storms can wreck a farm or mine |
 | below 30 | everything above happens faster, and every city loses a little food |
 
-Healing reverses it: with health above 70, dried tiles slowly turn green again. The sky and the
+Healing reverses it: with health above 70, dried and flooded tiles slowly turn back. The sky and the
 light change with the health, from clear and blue to hazy and brown, so the state is always
 visible without reading a number.
 
 The rivals have a stance toward the planet. One of them cares and will propose a **Green Pact**;
 the other does not, at first.
+
+### How it is tuned (milestone 4)
+
+All numbers are per turn and live in `src/rules/planet.ts`.
+
+| Source | Effect |
+|---|---|
+| each person in a city above size 4 | −0.012 (halved by Cleaner Cities, halved again by a Recycler) |
+| a mine (charged to the nearest city within 3 tiles) | −0.01 |
+| a Factory | −0.3 (a Wind and Sun Farm in the same city leaves a quarter; a Recycler halves it) |
+| a steam crawler | −0.03 |
+| every forest tile on the planet | +0.0025 |
+| Park / Wind and Sun Farm / Recycler | +0.03 / +0.03 / +0.02 |
+| clearing / planting a forest (once) | −0.8 / +0.4 |
+
+In simulations (`playTurn` for all three peoples over 200 turns, seeds 42, 2026, 777), a world where nobody
+builds Factories sits between about 54 and 73 from turn 125 on. A world where the player builds like the
+Fava Folk dips to 32–57 around turns 100–150 (the Steam Age) with dry years, floods, and storms, and climbs
+back to 44–93 by turn 200 as Wind and Sun Farms and Recyclers arrive (the Spark Age). Stage changes going
+up need 3 points more than going down, so the messages do not flicker.
+
+The Green Pact: neither side builds Factories. The Lima League agrees whenever its mood is 0 or better and
+offers one to a friend (mood 1 or better) once health is below 95; the Fava Folk agree when health is below 50 (or they are very friendly)
+and offer only then. A rival waits 25 turns between offers and stops after two refusals; you can always
+ask. Building a Factory under a pact ends every pact: mood −4 with pact holders, −1 with the others, and a
+note they all keep. A rival under a pact does not start a war of strength (anger still can).
 
 ## Diplomacy (simple)
 

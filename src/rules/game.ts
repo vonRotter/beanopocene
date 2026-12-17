@@ -571,7 +571,7 @@ export function endTurn(s: GameState): TurnEvent[] {
     if (u.hp < 10) u.hp = Math.min(10, u.hp + (home ? 3 : u.fortified ? 2 : 1));
   }
   updateAlive(s, ev);
-  for (const e of planetTurn(s)) ev.push({ kind: e.kind, city: -1, at: e.at, other: e.stage });
+  for (const e of planetTurn(s)) ev.push({ kind: e.kind, city: -1, at: e.at, other: e.stage, job: e.imp });
   s.turn++;
   return ev;
 }

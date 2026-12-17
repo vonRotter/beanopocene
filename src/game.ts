@@ -9,15 +9,17 @@ import { playTurn } from './rules/ai';
 import { landOwners } from './rules/borders';
 import { defenderAt, fight, inRange, isFighter, isThrow, oddsOf, winChance, type Fight } from './rules/combat';
 import {
-  addMood, atWar, dealAnswer, declareWar, endDeal, makeDeal, makePeace, moodWord, peaceAnswer, power, remember, stance,
+  addMood, atWar, dealAnswer, declareWar, declinePact, endDeal, hasPact, makeDeal, makePact, makePeace, moodWord, pactAnswer, peaceAnswer,
+  power, remember, stance,
 } from './rules/diplomacy';
+import { cityFootprint, footprint } from './rules/planet';
 import type { BuildingKind } from './rules/buildings';
 import {
   buildCost, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
-import { center, neighbors, tileAt } from './rules/hex';
+import { center, neighbors, tileAt, tileDist } from './rules/hex';
 import type { BuildId, City, GameState } from './rules/state';
 import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
@@ -26,6 +28,8 @@ import { t, the, yieldText, type StringKey } from './strings';
 import { css, Hud } from './ui/hud';
 
 const SAVE = 'beanopocene.save';
+const SICK_SKY = new THREE.Color(0xa8a496);
+const SICK_SUN = new THREE.Color(0xffdca8);
 
 type Sel = { kind: 'unit'; id: number } | { kind: 'city'; id: number } | { kind: 'tile'; at: number } | null;
 /** A planned move, or a planned attack ('fight'), walk into an empty city or onto beans that never fight ('walk'), or
@@ -38,6 +42,11 @@ export class Game {
   private readonly camera = new THREE.PerspectiveCamera(36, 1, 0.1, 200);
   private readonly hud: Hud;
   private readonly sun: THREE.DirectionalLight;
+  private readonly sky: THREE.HemisphereLight;
+  /** The planet's health as the sky shows it (it follows the real one slowly). */
+  private skyH = 100;
+  /** The planet stage you were last told about. */
+  private stageShown = 0;
   private s: GameState | null = null;
   private board: Board | null = null;
   private readonly units = new Map<number, UnitView>();
@@ -76,7 +85,9 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.append(this.renderer.domElement);
     this.scene.background = new THREE.Color(0x9fd8f5);
-    this.scene.add(new THREE.HemisphereLight(0xd8ecff, 0x8a7a5a, 1.5));
+    this.scene.fog = new THREE.Fog(0x9fd8f5, 200, 400);
+    this.sky = new THREE.HemisphereLight(0xd8ecff, 0x8a7a5a, 1.5);
+    this.scene.add(this.sky);
     this.sun = new THREE.DirectionalLight(0xfff2dc, 2.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -171,6 +182,8 @@ export class Game {
     this.queue.length = 0;
     this.build();
     this.known = new Set(met(this.s));
+    this.skyH = this.s.health;
+    this.stageShown = this.s.stage;
     this.save();
     const first = waiting(this.s)[0] ?? this.s.units.find((u) => u.owner === 0);
     const home = first?.at ?? this.s.cities.find((c) => c.owner === 0)?.at ?? this.s.starts[0];
@@ -271,6 +284,7 @@ export class Game {
         }
       }
       v.setSize(c.size);
+      v.setBlds(c.blds, c.size);
       v.group.visible = !!seen[c.at];
       const tag = this.cityTags.get(c.id)!;
       const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
@@ -565,7 +579,8 @@ export class Game {
     // the rivals act, then the world moves on
     const ev = playTurn(s);
     // a farm, mine, road, or cleared forest you can see changes the board
-    if (ev.some((e) => e.kind === 'jobDone' && e.at !== undefined && s.players[0].seen[e.at])) this.rebuildBoard();
+    const changes = ['jobDone', 'dry', 'flood', 'storm', 'green'];
+    if (ev.some((e) => changes.includes(e.kind) && e.at !== undefined && e.at >= 0 && s.players[0].seen[e.at])) this.rebuildBoard();
     this.sync();
     for (const e of ev) this.event(e);
     // units with somewhere to go walk on
@@ -684,6 +699,43 @@ export class Game {
       case 'warn':
         this.say(e.owner!, t('msg.warn'));
         return;
+      case 'pactOffer': {
+        const r = e.owner!;
+        this.say(r, t(r === 1 ? 'msg.pactOffer.1' : 'msg.pactOffer.2'), [
+          { label: t('msg.pactYes'), cls: 'primary', act: () => { makePact(s, r); this.save(); this.menuDone(); } },
+          { label: t('msg.pactNo'), act: () => { declinePact(s, r); this.save(); this.menuDone(); } },
+        ]);
+        return;
+      }
+      case 'pactBroken':
+        this.hud.toast(`<b>${t('toast.pactBroken')}</b>`, 6);
+        return;
+      case 'stage': {
+        const st = e.other ?? s.stage;
+        const key = (st > this.stageShown ? `stage.down.${st}` : `stage.up.${st}`) as StringKey;
+        this.stageShown = st;
+        this.enqueue(() => this.hud.menu({
+          cls: 'planet-msg', title: `🌍 ${t('planet.title')}`,
+          html: `<p>${t(key)}</p>`,
+          items: [
+            { label: t('msg.ok'), cls: 'primary', act: () => this.menuDone() },
+            { label: t('planet.title'), act: () => { this.hud.closeMenu(); this.showPlanet(); } },
+          ],
+          back: () => this.menuDone(),
+        }));
+        return;
+      }
+      case 'dry': case 'flood': case 'storm': case 'green': {
+        const at = e.at ?? -1;
+        if (at < 0 || !s.players[0].seen[at]) return;
+        const mine = s.cities.filter((c) => c.owner === 0).sort((a, b) => tileDist(a.at, at, s.w) - tileDist(b.at, at, s.w))[0];
+        const near = mine && tileDist(mine.at, at, s.w) <= 3 ? mine : undefined;
+        const text = e.kind === 'dry' ? (near ? t('planet.dry', { name: near.name }) : t('planet.dryFar'))
+          : e.kind === 'storm' ? t('planet.storm', { thing: t(`job.${e.job ?? 'farm'}` as StringKey).toLowerCase() })
+          : t(`planet.${e.kind}` as StringKey);
+        this.hud.toast(`${e.kind === 'green' ? '🌱' : '🌍'} ${text}`, 5);
+        return;
+      }
       case 'peaceOffer': {
         const r = e.owner!;
         this.say(r, t('msg.peaceOffer'), [
@@ -724,11 +776,13 @@ export class Game {
       const acts = d.war
         ? `<button data-dip="peace" data-r="${p.id}">${t('dip.proposePeace')}</button>`
         : (d.deal ? `<button data-dip="enddeal" data-r="${p.id}">${t('dip.endDeal')}</button>` : `<button data-dip="deal" data-r="${p.id}" class="primary">${t('dip.proposeDeal')}</button>`) +
+          (d.pact ? '' : `<button data-dip="pact" data-r="${p.id}">${t('dip.proposePact')}</button>`) +
           `<button data-dip="war" data-r="${p.id}" class="warbtn">${t('dip.declareWar')}</button>`;
       return `<div class="people-card ${d.war ? 'atwar' : ''}">` +
         `<h3><b class="dot" style="background:${css(p.color)}"></b>${p.people} <small>${p.leader}</small></h3>` +
         `<p class="stance">${d.war ? t('dip.war') : t('dip.peace')} · ${t('dip.mood', { mood: t(`mood.${moodWord(d.mood)}` as StringKey) })} · ${t('dip.strength', { word: t(word as StringKey) })}</p>` +
         (d.deal ? `<p class="deal">${t('dip.deal')}</p>` : '') +
+        (d.pact ? `<p class="deal pact">🌱 ${t('dip.pact')}</p>` : '') +
         (notes ? `<p class="sub">${t('dip.remembers')}</p><ul>${notes}</ul>` : '') +
         `<div class="acts">${acts}</div></div>`;
     }).join('');
@@ -744,6 +798,10 @@ export class Game {
         const no = dealAnswer(s, r);
         if (no) answer(no);
         else { makeDeal(s, r); answer('deal'); }
+      } else if (el.dataset.dip === 'pact') {
+        const no = pactAnswer(s, r);
+        if (no) answer(no);
+        else { makePact(s, r); answer('pact'); }
       } else if (el.dataset.dip === 'enddeal') endDeal(s, r);
       else if (el.dataset.dip === 'peace') {
         const no = peaceAnswer(s, r);
@@ -790,6 +848,53 @@ export class Game {
   // ================================================================ research
 
   /** The tech picker: three ages side by side, each tech a card. */
+  // ---------------------------------------------------------------- the planet
+
+  /** "+0.4" / "−1.2": a change per turn, shown for 10 turns. */
+  private per10(x: number): string {
+    const v = Math.round(x * 100) / 10;
+    return v > 0 ? `+${v.toFixed(1)}` : v < 0 ? `−${Math.abs(v).toFixed(1)}` : '0.0';
+  }
+
+  private planetChip(): string {
+    const s = this.s!, h = Math.round(s.health), f = footprint(s).total;
+    const arrow = f > 0.02 && h < 100 ? '▲' : f < -0.02 ? '▼' : '';
+    return `<button class="planet-btn stage${s.stage}" title="G">🌍 ${t('top.planet', { h })}${arrow ? ` <i>${arrow}</i>` : ''}</button>`;
+  }
+
+  private cityPlanetHtml(c: City): string {
+    const f = cityFootprint(this.s!, c), net = f.heal - f.harm;
+    const word = net > 0.004 ? 'heals' : net > -0.004 ? 'none' : net > -0.1 ? 'little' : 'lot';
+    return `<p class="info planet-line ${word}">🌍 ${t('city.planet', { n: this.per10(net), word: t(`city.planet.${word}` as StringKey) })}</p>`;
+  }
+
+  /** The planet card: health, what it means now, who moves it, and what helps. */
+  private showPlanet(): void {
+    const s = this.s;
+    if (!s || this.demo) return;
+    const fp = footprint(s), h = Math.round(s.health);
+    const rows = s.players.map((p, k) => ({ p, k })).filter(({ p, k }) => p.alive && (k === 0 || this.known.has(k)))
+      .map(({ p, k }) => {
+        const net = fp.people[k];
+        const w = Math.min(100, Math.abs(net) * 250);
+        return `<div class="fp-row"><span class="who"><b class="dot" style="background:${css(p.color)}"></b>${k === 0 ? t('planet.you') : p.people}</span>` +
+          `<span class="fp-bar ${net < 0 ? 'harm' : 'heal'}"><i style="width:${w}%"></i></span><span class="n">${this.per10(net)}</span></div>`;
+      }).join('');
+    const forests = `<div class="fp-row"><span class="who">🌳 ${t('planet.forests')}</span><span class="fp-bar heal"><i style="width:${Math.min(100, fp.forests * 250)}%"></i></span><span class="n">${this.per10(fp.forests)}</span></div>`;
+    const tips = ['forest', 'green', 'factory', 'big', 'pact'].map((k) => `<li>${t(`planet.tip.${k}` as StringKey)}</li>`).join('');
+    this.hud.menu({
+      cls: 'planet', title: `🌍 ${t('planet.title')}`,
+      html:
+        `<div class="health stage${s.stage}"><div class="bar"><i style="width:${h}%"></i><u style="left:70%"></u><u style="left:50%"></u><u style="left:30%"></u></div>` +
+        `<p class="status">${t('planet.health', { h })} · ${t('planet.trend', { n: this.per10(fp.total) })}</p></div>` +
+        `<p>${t(`planet.stage.${s.stage}` as StringKey)}</p>` +
+        `<p class="sub">${t('planet.who')}</p>${rows}${forests}` +
+        `<p class="sub">${t('planet.helps')}</p><ul class="tips">${tips}</ul>` +
+        `<p class="small">${t('planet.never')}</p>`,
+      items: [{ label: t('planet.close'), act: () => this.menuDone() }], back: () => this.menuDone(),
+    });
+  }
+
   private showResearch(): void {
     const s = this.s;
     if (!s || this.demo) return;
@@ -874,11 +979,13 @@ export class Game {
       `<span class="people"><b style="background:${css(me.color)}"></b>${me.people}${me.leader && me.leader !== 'You' ? ` · ${me.leader}` : ''}</span>` +
       `<span class="turn">${t('top.turn', { turn: s.turn })}</span>` +
       `<span class="cities">${n === 1 ? t('top.city1') : t('top.cities', { n })}</span>` + research +
+      (n ? this.planetChip() : '') +
       (this.known.size ? `<button class="peoples-btn${s.players.some((p) => p.dip?.war && p.alive) ? ' war' : ''}" title="P">🤝 ${t('top.peoples')}</button>` : '') +
       `<button class="menu-btn" title="Esc">☰</button>`;
     this.hud.top.querySelector('.menu-btn')!.addEventListener('click', () => this.pause());
     this.hud.top.querySelector('.peoples-btn')?.addEventListener('click', () => this.showPeoples());
     this.hud.top.querySelector('.research-chip')?.addEventListener('click', () => this.showResearch());
+    this.hud.top.querySelector('.planet-btn')?.addEventListener('click', () => this.showPlanet());
 
     const need = this.nextNeed();
     this.hud.endBtn.textContent =
@@ -957,8 +1064,9 @@ export class Game {
       const opts = buildOptions(s, c);
       const btn = (id: BuildId): string => {
         const small = isUnit(id) && c.size < UNITS[id].minSize ? ` · ${t('city.needSize', { n: UNITS[id].minSize })}` : '';
-        const tip = isUnit(id) ? t(`unitInfo.${id}` as StringKey) : t(`bldInfo.${id}` as StringKey);
-        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
+        const breaks = id === 'factory' && hasPact(s);
+        const tip = (isUnit(id) ? t(`unitInfo.${id}` as StringKey) : t(`bldInfo.${id}` as StringKey)) + (breaks ? ` ${t('city.pactWarn')}` : '');
+        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}${breaks ? ' breaks' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
       };
       const units = opts.filter(isUnit).map(btn).join('');
       const blds = opts.filter((id) => !isUnit(id)).map(btn).join('');
@@ -969,7 +1077,8 @@ export class Game {
         `<h2><b style="background:${css(me.color)}"></b>${c.name}${c.capital ? ` <small>${t('city.capital')}</small>` : ''}</h2>` +
         `<p class="status">${t('city.size', { size: c.size })} · ${growText}</p>` +
         `<div class="bar food"><i style="width:${Math.min(100, (c.food / need) * 100)}%"></i><span>${t('city.food', { food: c.food, need })}</span></div>` +
-        `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` + has +
+        `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` + has + this.cityPlanetHtml(c) +
+        (c.build === 'factory' && hasPact(s) ? `<p class="why">${t('city.pactWarn')}</p>` : '') +
         `<p class="sub">${t('city.building')}</p>` +
         `<div class="bar work${c.build ? '' : ' idle'}"><i style="width:${c.build ? Math.min(100, (c.work / cost) * 100) : 0}%"></i><span>${doing}</span></div>` +
         `<p class="sub small">${t('city.units')}</p><div class="builds">${units}</div>` +
@@ -1118,6 +1227,7 @@ export class Game {
       else if (e.key === 'z' || e.key === 'Z') this.wait();
       else if (e.key === 'r' || e.key === 'R') this.showResearch();
       else if (e.key === 'p' || e.key === 'P') this.showPeoples();
+      else if (e.key === 'g' || e.key === 'G') this.showPlanet();
     });
     addEventListener('keyup', (e) => this.held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
     addEventListener('blur', () => this.held.clear());
@@ -1130,6 +1240,20 @@ export class Game {
   }
 
   // ================================================================ the loop
+
+  /** The sky, haze, and sunlight follow the planet's health: clear and blue when fresh, brown and dim when sick. */
+  private tintSky(): void {
+    const k = Math.max(0, Math.min(1, (90 - this.skyH) / 60));
+    const bg = this.scene.background as THREE.Color, fog = this.scene.fog as THREE.Fog;
+    bg.setHex(0x9fd8f5).lerp(SICK_SKY, k);
+    fog.color.copy(bg);
+    // far away while fresh (no haze at all); closer and thicker as the planet gets sick
+    fog.near = this.dist * (6 - 5 * k);
+    fog.far = this.dist * (12 - 9.4 * k);
+    this.sun.color.setHex(0xfff2dc).lerp(SICK_SUN, k);
+    this.sun.intensity = 2.2 - 0.6 * k;
+    this.sky.intensity = 1.5 - 0.3 * k;
+  }
 
   private frame(): void {
     requestAnimationFrame(() => this.frame());
@@ -1158,6 +1282,8 @@ export class Game {
       this.placeCamera();
 
       b.update(dt, this.time);
+      this.skyH += ((this.demo ? 100 : s.health) - this.skyH) * Math.min(1, dt * 1.5);
+      this.tintSky();
       const selId = this.sel?.kind === 'unit' ? this.sel.id : -1;
       for (const u of s.units) {
         const v = this.units.get(u.id);
@@ -1246,6 +1372,8 @@ export class Game {
       redraw: () => { this.sync(); this.afterMoves(); this.refresh(); },
       vis: (i: number) => this.vis[i],
       tileUnder: (x: number, y: number) => this.tileUnder(x, y),
+      /** Shows a turn event as if it just happened (tests use it for rare rival offers). */
+      event: (e: TurnEvent) => this.event(e),
     };
   }
 }

@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import type { UnitKind } from '../rules/units';
-import { geo, mesh, ownToon, shade, toon } from './look';
+import { geo, mesh, ownToon, shade, toon, toonRamp } from './look';
 
 const HPBG = () => geo('hpBg', () => new THREE.BoxGeometry(0.36, 0.06, 0.01));
 const HPFILL = () => geo('hpFill', () => new THREE.BoxGeometry(0.32, 0.035, 0.012));
@@ -196,6 +196,9 @@ const PLAZA = () => geo('plaza', () => new THREE.CylinderGeometry(0.62, 0.66, 0.
 const POLE = () => geo('pole', () => new THREE.CylinderGeometry(0.012, 0.012, 0.5, 5).translate(0, 0.25, 0));
 const FLAG = () => geo('flag', () => new THREE.PlaneGeometry(0.2, 0.12).translate(0.1, 0, 0));
 
+/** House spots that a city's big buildings take over (the index into SPOTS). */
+const PROP_SPOTS: [string, number][] = [['factory', 4], ['windsun', 3], ['park', 1], ['recycler', 6]];
+
 /** Spots for houses around the hall, nearest first. */
 const SPOTS: [number, number][] = [
   [0.32, 0.2], [-0.33, 0.18], [0.02, 0.38], [0.35, -0.2], [-0.34, -0.2], [0.0, -0.36], [0.5, 0.0], [-0.5, 0.02], [0.2, 0.48],
@@ -206,12 +209,16 @@ export class CityView {
   private readonly flag: THREE.Mesh;
   private shown = -1;
   private readonly houses = new THREE.Group();
+  private readonly props = new THREE.Group();
+  private readonly smoke: THREE.Mesh[] = [];
+  private blades: THREE.Group | null = null;
+  private bldKey = '';
 
   constructor(readonly id: number, private readonly color: number, capital: boolean) {
     const plaza = mesh(PLAZA(), toon(0xd8cbb0), 0, 0.03, 0);
     plaza.receiveShadow = true;
     plaza.castShadow = false;
-    this.group.add(plaza, this.houses);
+    this.group.add(plaza, this.houses, this.props);
     const hall = mesh(HALL(), toon(capital ? 0xfff1cf : 0xf2e6cc), 0, 0.06, -0.02);
     this.group.add(hall);
     this.group.add(mesh(geo('hallDoor', () => new THREE.BoxGeometry(0.08, 0.12, 0.02).translate(0, 0.06, 0)), toon(0x7a5536), 0, 0.06, 0.2));
@@ -225,15 +232,17 @@ export class CityView {
     }
   }
 
-  /** More houses as the city grows. */
+  /** More houses as the city grows (on the spots its big buildings leave free). */
   setSize(size: number): void {
-    const n = Math.min(SPOTS.length, 1 + size);
-    if (n === this.shown) return;
-    this.shown = n;
+    const free = SPOTS.filter((_, k) => !PROP_SPOTS.some(([b, j]) => j === k && this.bldKey.split(',').includes(b)));
+    const n = Math.min(free.length, 1 + size);
+    const key = n * 100 + free.length;
+    if (key === this.shown) return;
+    this.shown = key;
     this.houses.clear();
     const wall = toon(0xfaf3e3), roof = toon(shade(this.color, 0.85)), door = toon(0x7a5536);
     for (let k = 0; k < n; k++) {
-      const [x, z] = SPOTS[k];
+      const [x, z] = free[k];
       const g = new THREE.Group();
       g.position.set(x, 0.06, z);
       g.rotation.y = Math.atan2(x, z) + (k % 2 ? 0.2 : -0.2);
@@ -242,8 +251,86 @@ export class CityView {
     }
   }
 
+  /** Buildings you can see from afar: a smoking Factory, a turning wind wheel with a sun panel, Park trees, and a
+   * Recycler. */
+  setBlds(blds: readonly string[], size: number): void {
+    const key = ['factory', 'windsun', 'park', 'recycler'].filter((b) => blds.includes(b)).join(',');
+    if (key === this.bldKey) return;
+    this.bldKey = key;
+    this.setSize(size);
+    this.props.clear();
+    this.smoke.length = 0;
+    this.blades = null;
+    if (blds.includes('factory')) {
+      const f = new THREE.Group();
+      f.position.set(-0.36, 0.06, -0.24);
+      f.rotation.y = 0.5;
+      f.add(mesh(geo('factory', () => new THREE.BoxGeometry(0.28, 0.17, 0.2).translate(0, 0.085, 0)), toon(0x8a7f78)));
+      // a saw-tooth roof
+      for (let k = 0; k < 3; k++) {
+        const tooth = mesh(geo('tooth', () => new THREE.CylinderGeometry(0.05, 0.05, 0.2, 3).rotateX(Math.PI / 2).translate(0, 0.19, 0)), toon(0x5e5650), -0.09 + k * 0.09, 0, 0);
+        f.add(tooth);
+      }
+      f.add(mesh(geo('chimney', () => new THREE.CylinderGeometry(0.035, 0.045, 0.46, 8).translate(0, 0.23, 0)), toon(0x9b5a45), 0.07, 0, -0.03));
+      const mat = new THREE.MeshToonMaterial({ color: 0x8d8a86, gradientMap: toonRamp(), transparent: true, opacity: 0.8, depthWrite: false });
+      for (let k = 0; k < 4; k++) {
+        const m = new THREE.Mesh(geo('smoke', () => new THREE.IcosahedronGeometry(0.05, 0)), mat.clone());
+        m.position.set(0.07, 0.48, -0.03);
+        f.add(m);
+        this.smoke.push(m);
+      }
+      this.props.add(f);
+    }
+    if (blds.includes('windsun')) {
+      const w = new THREE.Group();
+      w.position.set(0.36, 0.06, -0.22);
+      w.add(mesh(geo('mast', () => new THREE.CylinderGeometry(0.014, 0.022, 0.6, 6).translate(0, 0.3, 0)), toon(0xf4f4f0)));
+      const hub = new THREE.Group();
+      hub.position.set(0, 0.6, 0.03);
+      for (let k = 0; k < 3; k++) {
+        const b = mesh(geo('blade', () => new THREE.BoxGeometry(0.03, 0.24, 0.01).translate(0, 0.12, 0)), toon(0xffffff));
+        b.rotation.z = (k * Math.PI * 2) / 3;
+        hub.add(b);
+      }
+      hub.add(mesh(geo('hub', () => new THREE.SphereGeometry(0.03, 8, 6)), toon(0xffd23f)));
+      w.add(hub);
+      this.blades = hub;
+      const panel = mesh(geo('panel', () => new THREE.BoxGeometry(0.2, 0.012, 0.13)), toon(0x2f4f8f, { emissive: 0x0a1630 }), -0.02, 0.07, 0.13);
+      panel.rotation.x = -0.5;
+      w.add(panel);
+      this.props.add(w);
+    }
+    if (blds.includes('park')) {
+      const g = new THREE.Group();
+      g.position.set(-0.34, 0.06, 0.2);
+      g.add(mesh(geo('lawn', () => new THREE.CylinderGeometry(0.16, 0.16, 0.012, 10).translate(0, 0.006, 0)), toon(0x6fcf5d)));
+      for (const [x, z, k] of [[-0.06, -0.04, 1], [0.07, 0.02, 0.8], [-0.01, 0.08, 0.65]]) {
+        g.add(mesh(geo('ptrunk', () => new THREE.CylinderGeometry(0.012, 0.016, 0.08, 5).translate(0, 0.04, 0)), toon(0x7a5536), x, 0, z));
+        const top = mesh(geo('ptop', () => new THREE.SphereGeometry(0.06, 8, 6)), toon(0x3fae55), x, 0.1 * k + 0.03, z);
+        top.scale.setScalar(k);
+        g.add(top);
+      }
+      this.props.add(g);
+    }
+    if (blds.includes('recycler')) {
+      const r = new THREE.Group();
+      r.position.set(0.48, 0.06, 0.02);
+      r.add(mesh(geo('bin', () => new THREE.CylinderGeometry(0.07, 0.06, 0.12, 10).translate(0, 0.06, 0)), toon(0x3ddc97)));
+      r.add(mesh(geo('binLid', () => new THREE.TorusGeometry(0.045, 0.012, 6, 12).rotateX(Math.PI / 2).translate(0, 0.13, 0)), toon(0x1f9e68)));
+      this.props.add(r);
+    }
+  }
+
   update(time: number): void {
     this.flag.rotation.y = Math.sin(time * 2.2 + this.id) * 0.25;
+    if (this.blades) this.blades.rotation.z = time * 1.6 + this.id;
+    // smoke puffs rise, grow, and fade, one after another
+    this.smoke.forEach((m, k) => {
+      const f = (time * 0.35 + k / this.smoke.length + this.id * 0.13) % 1;
+      m.position.set(0.07 + f * 0.12, 0.34 + f * 0.42, -0.03 - f * 0.05);
+      m.scale.setScalar(0.7 + f * 1.6);
+      (m.material as THREE.MeshToonMaterial).opacity = 0.75 * (1 - f);
+    });
   }
 }
 

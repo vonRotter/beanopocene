@@ -8,7 +8,7 @@ It is a guest game of [Couch Party Island](https://vonrotter.github.io/couch/): 
 cabinet with the island's profile, saves per profile, and has a way back. The design, the owner's decisions,
 and the milestone plan are in [`docs/design.md`](docs/design.md).
 
-## State: rivals, fights, and peoples (milestone 3)
+## State: the planet's health (milestone 4)
 
 What works now:
 
@@ -19,7 +19,7 @@ What works now:
 - Cities grow with food and build with work. A finished build does not repeat: the city waits for the next
   choice, so units only appear when you ask for them.
 - Research: 20 techs in three ages (Sprout, Steam, Spark) open units, buildings, and Gardener work (R, or the
-  bulb in the top bar). Buildings: Granary, Workshop, Leaf Library, Walls, Factory, Wind and Sun Farm.
+  bulb in the top bar). Buildings: Granary, Workshop, Leaf Library, Walls, Park, Factory, Wind and Sun Farm, Recycler.
 - The Gardener builds farms, mines, and roads, clears forests, and plants new ones.
 - Borders: each city claims the land around it (one ring, two from size 3, three from size 6), drawn in its
   people's colour. Cities work only their own people's land; no city can be founded in another's.
@@ -32,11 +32,21 @@ What works now:
 - Peoples (P, or the button in the top bar): peace or war, mood, what each rival remembers, trade deals, peace
   offers. A rival warns you about fighters in its land, and threatens before a war of strength. Meeting a
   people shows each side where the other's capital is.
+- The planet's health (G, or the globe in the top bar): one meter from 100 to 0 that every people moves. Big
+  cities, mines, Factories, steam crawlers, and cleared forests lower it; forests, planted forests, Parks, Wind
+  and Sun Farms, and Recyclers raise it. The planet card shows who moves it and what helps; each city shows its
+  own footprint. Below 70 come dry years near big cities, below 50 rising seas over low coasts and storms that
+  wreck farms and mines, below 30 all of it faster and every city loses a little food. The planet never makes
+  anyone lose, and above 70 the land slowly turns back. The sky, haze, and sunlight follow the health.
+- Green Pact: no Factories for either side. The Lima League offers one when the planet starts to suffer; the
+  Fava Folk only when the haze is plain to see (and they stop asking after two refusals). Building a Factory
+  under a pact breaks it, and every people remembers. A pact also holds back a rival's war of strength.
+- Factories smoke, Wind and Sun Farms turn, and Parks and Recyclers show on the city.
 - The game saves at every turn, per Couch profile, and continues after a reload. Older saves are brought up
   to date.
 
-Next, in order (from the design): the planet's health, wonders and the two victories, then Sprout's
-step-by-step help and difficulty levels.
+Next, in order (from the design): wonders and the two victories, then Sprout's step-by-step help and
+difficulty levels.
 
 ## Controls
 
@@ -50,7 +60,8 @@ step-by-step help and difficulty levels.
 | Attack | pick a fighter, click an enemy (odds are shown), click again |
 | Found a city / fortify / wait | B / F / Z |
 | Research | R (or the bulb in the top bar) |
-| Peoples (peace, war, trade) | P (or the button in the top bar) |
+| Peoples (peace, war, trade, Green Pact) | P (or the button in the top bar) |
+| The planet | G (or the globe in the top bar) |
 | Pause | Esc |
 
 ## Run it

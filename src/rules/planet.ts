@@ -91,6 +91,8 @@ export interface PlanetEvent {
   at: number;
   /** For 'stage': the new stage. */
   stage?: number;
+  /** For 'storm': what it wrecked. */
+  imp?: 'farm' | 'mine';
 }
 
 const pick = <T>(s: GameState, list: T[]): T | undefined => list[Math.floor(roll(s) * list.length)];
@@ -141,8 +143,9 @@ export function planetTurn(s: GameState): PlanetEvent[] {
     // a storm wrecks a farm or a mine
     const i = pick(s, s.tiles.map((t, k) => (t.imp ? k : -1)).filter((k) => k >= 0));
     if (i !== undefined) {
+      const imp = s.tiles[i].imp as 'farm' | 'mine';
       s.tiles[i].imp = null;
-      ev.push({ kind: 'storm', at: i });
+      ev.push({ kind: 'storm', at: i, imp });
     }
   }
   // a very sick planet: every city loses a little food
