@@ -1,5 +1,6 @@
 // A quick look at the game in a real browser: title, a new game, the board, founding a city, choosing research and
-// a build, ending turns, a Gardener's farm, a reload.
+// a build, ending turns, a Gardener's farm, a reload, and (further down) planet projects, retiring a Factory, a
+// Gardener that keeps working, and the World Garden waiting.
 // Run against a server: URL=http://127.0.0.1:4190/ CHROME=/path/to/chromium node tests/smoke.mjs
 import { chromium } from 'playwright-core';
 
@@ -446,6 +447,95 @@ try {
   await page.waitForTimeout(300);
   s = await st();
   if (s.units.find((u) => u.id === oldStick.id).kind !== 'guard') fail('U should upgrade the bean');
+
+  step('planet projects: the city panel lists them first, and one finishes');
+  const pickMyCity = async () => {
+    const c = (await st()).cities.find((x) => x.owner === 0);
+    await bp('lookAt', c.at);
+    await page.waitForTimeout(300);
+    const p = await bp('screenOf', c.at);
+    for (let k = 0; k < 8 && (await bp('sel'))?.kind !== 'city'; k++) {
+      await page.keyboard.down('Shift');
+      await page.mouse.click(p.x, p.y);
+      await page.keyboard.up('Shift');
+    }
+    if ((await bp('sel'))?.kind !== 'city') fail('could not pick the city');
+    return c;
+  };
+  await page.evaluate(() => {
+    const s = window.__bp.state();
+    s.players[0].known.push(...['press', 'medicine', 'iron', 'steam', 'factories', 'spark'].filter((k) => !s.players[0].known.includes(k)));
+    s.cities.find((c) => c.owner === 0).build = null;
+  });
+  await bp('redraw');
+  const pc = await pickMyCity();
+  await page.waitForSelector('.panel [data-build="riverclean"]');
+  if (!(await page.isVisible('.panel [data-build="seeddrones"]'))) fail('Seed Drones should be offered with Spark');
+  const order = await page.evaluate(() => [...document.querySelectorAll('.panel .builds button')].map((b) => b.dataset.build));
+  if (order.indexOf('riverclean') > order.indexOf('stick')) fail(`projects should come before units: ${order.join(',')}`);
+  await snap('projects');
+  await page.click('.panel [data-build="riverclean"]');
+  await page.evaluate(() => { const s = window.__bp.state(); s.cities.find((c) => c.owner === 0).work = 400; });
+  await endTurns(1);
+  s = await st();
+  if (!s.players[0].projects.includes('riverclean')) fail('the River Clean-up should be done');
+  await pickMyCity();
+  if (await page.isVisible('.panel [data-build="riverclean"]')) fail('a finished project should not be offered again');
+
+  step('retire a Factory: it asks first');
+  await page.evaluate(() => { const c = window.__bp.state().cities.find((x) => x.owner === 0); if (!c.blds.includes('factory')) c.blds.push('factory'); });
+  await bp('redraw');
+  await pickMyCity();
+  await page.click('.panel [data-act="retire"]');
+  await page.waitForSelector('.menu.retire-msg');
+  if (!/work/.test(await page.textContent('.menu.retire-msg'))) fail('the retire question should say what it costs');
+  await snap('retire-ask');
+  await page.click('.menu.retire-msg .items button.primary');
+  await page.waitForTimeout(300);
+  s = await st();
+  const rc = s.cities.find((c) => c.id === pc.id);
+  if (rc.blds.includes('factory') || !rc.retired) fail('the Factory should be retired');
+  if (await page.isVisible('.panel [data-build="factory"]')) fail('a retired Factory should not be offered again');
+  await snap('retired');
+
+  step('a Gardener keeps working: the toggle and K');
+  const gid2 = await page.evaluate(() => {
+    const s = window.__bp.state(), c = s.cities.find((x) => x.owner === 0);
+    const u = { id: s.nextId++, owner: 0, kind: 'gardener', at: c.at, moves: 1, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1, keep: true };
+    s.units.push(u);
+    return u.id;
+  });
+  await bp('redraw');
+  const gpos = await bp('screenOf', pc.at);
+  for (let k = 0; k < 10 && (await bp('sel'))?.id !== gid2; k++) await page.mouse.click(gpos.x, gpos.y);
+  if ((await bp('sel'))?.id !== gid2) fail('could not pick the new Gardener');
+  if (!/Keep working: on/.test(await page.textContent('.panel [data-act="keep"]'))) fail('Keep working should be on for a new Gardener');
+  await snap('keep-working');
+  await page.keyboard.press('k');
+  await page.waitForTimeout(200);
+  if ((await st()).units.find((u) => u.id === gid2).keep !== false) fail('K should turn Keep working off');
+  if (!/Keep working: off/.test(await page.textContent('.panel [data-act="keep"]'))) fail('the toggle should say off');
+  await page.click('.panel [data-act="keep"]');
+  await page.waitForTimeout(200);
+  if ((await st()).units.find((u) => u.id === gid2).keep !== true) fail('the toggle should turn it on again');
+
+  step('the World Garden waits for the planet, and says so');
+  const over = await page.evaluate(() => { const s = window.__bp.state(), o = s.over; s.over = null; s.health = 60; return o; });
+  await bp('redraw');
+  if (!/75/.test(await page.textContent('.top .planet-btn'))) fail('the top bar should show the 75 goal while the Garden waits');
+  await bp('event', { kind: 'gardenWaits', city: pc.id, owner: 0, wonder: 'garden' });
+  await page.waitForSelector('.menu.garden-msg');
+  if (!/75 or more/.test(await page.textContent('.menu.garden-msg'))) fail('the Garden message should say what it waits for');
+  await snap('garden-waits');
+  await page.click('.menu.garden-msg .items button.primary');
+  await page.keyboard.press('v');
+  await page.waitForSelector('.menu.winning');
+  if (!/waiting for health 75/.test(await page.textContent('.menu.winning'))) fail('the ways to win should say the Garden waits');
+  if (!/Projects/.test(await page.textContent('.menu.winning .scores'))) fail('the points should count planet projects');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  await page.evaluate((o) => { const s = window.__bp.state(); s.over = o; s.health = 85; }, over);
+  await bp('redraw');
 
   step('zoomed out');
   await page.mouse.move(640, 360);
