@@ -29,6 +29,9 @@ export const ASK_GAP = 15;
 /** Lady Lima's mood never falls below this because of an ask: she turns cold, never angry enough for war. */
 export const LIMA_COLDEST = -4;
 
+/** The amounts the asks are about: ideas or work given, food or work asked for. */
+export const ASK_N: Partial<Record<AskId, number>> = { forest: 25, quiet: 30, library: 30, harvest: 15, teach: 15, tribute: 20, race: 30, arms: 30 };
+
 /** How a promise ended: kept (or a race won), broken (or lost), or void (nobody won). */
 export type Ending = 'kept' | 'broken' | 'void';
 
@@ -128,7 +131,7 @@ export const ASKS: Record<AskId, AskDef> = {
   /** Plant a forest in your land within 25 turns: she sends 25 ideas. */
   forest: {
     who: 1,
-    when: (s, r) => (s.health < 97 && knows(s, 0, 'farming') && stance(s, r).mood >= 0 ? { n: 25 } : null),
+    when: (s, r) => (s.health < 97 && knows(s, 0, 'farming') && stance(s, r).mood >= 0 ? {} : null),
     yes: (s, r) => {
       stance(s, r).promise = { id: 'forest', until: s.turn + 25, n: forests(s, 0) };
       moodBy(s, r, 1);
@@ -138,7 +141,7 @@ export const ASKS: Record<AskId, AskDef> = {
     end: (s, r, _p, how) => {
       if (how === 'kept') {
         moodBy(s, r, 2);
-        s.players[0].ideas += 25;
+        s.players[0].ideas += ASK_N.forest!;
       } else moodBy(s, r, -1);
     },
   },
@@ -147,7 +150,7 @@ export const ASKS: Record<AskId, AskDef> = {
     who: 1,
     when: (s, r) => {
       const d = stance(s, r);
-      return knows(s, 0, 'factories') && !d.pact && d.mood >= -2 && factories(s, 0) < mine(s, 0).length ? { n: 30 } : null;
+      return knows(s, 0, 'factories') && !d.pact && d.mood >= -2 && factories(s, 0) < mine(s, 0).length ? {} : null;
     },
     yes: (s, r) => {
       stance(s, r).promise = { id: 'quiet', until: s.turn + 20, n: factories(s, 0) };
@@ -158,7 +161,7 @@ export const ASKS: Record<AskId, AskDef> = {
     end: (s, r, _p, how) => {
       if (how === 'kept') {
         moodBy(s, r, 2);
-        giveWork(capitalOf(s, 0), 30);
+        giveWork(capitalOf(s, 0), ASK_N.quiet!);
       } else {
         // she turns cold: no more trade for now
         moodBy(s, r, -3);
@@ -171,11 +174,11 @@ export const ASKS: Record<AskId, AskDef> = {
     who: 1,
     when: (s, r) => {
       const has = (p: number) => mine(s, p).some((c) => c.blds.includes('library'));
-      return knows(s, r, 'letters') && has(0) && has(r) && stance(s, r).mood >= 1 ? { n: 30 } : null;
+      return knows(s, r, 'letters') && has(0) && has(r) && stance(s, r).mood >= 1 ? {} : null;
     },
     yes: (s, r) => {
-      s.players[0].ideas += 30;
-      s.players[r].ideas += 30;
+      s.players[0].ideas += ASK_N.library!;
+      s.players[r].ideas += ASK_N.library!;
       moodBy(s, r, 1);
     },
     no: (s, r) => moodBy(s, r, -1),
@@ -185,13 +188,13 @@ export const ASKS: Record<AskId, AskDef> = {
     who: 1,
     when: (s, r) => {
       if (s.health >= 70 || stance(s, r).mood < -2) return null;
-      const c = mine(s, 0).filter((x) => x.food >= 15).sort((a, b) => b.food - a.food)[0];
-      return c ? { city: c.id, n: 15 } : null;
+      const c = mine(s, 0).filter((x) => x.food >= ASK_N.harvest!).sort((a, b) => b.food - a.food)[0];
+      return c ? { city: c.id } : null;
     },
     yes: (s, r, a) => {
       const c = cityById(s, a.city);
       if (c?.owner !== 0) return;
-      const n = Math.min(c.food, a.n ?? 15);
+      const n = Math.min(c.food, ASK_N.harvest!);
       c.food -= n;
       const home = capitalOf(s, r);
       if (home) home.food += n;
@@ -205,11 +208,11 @@ export const ASKS: Record<AskId, AskDef> = {
     when: (s, r) => {
       if (s.turn < 25 || stance(s, r).mood < 0) return null;
       const tech = techToShare(s, r, () => true);
-      return tech ? { tech, n: 15 } : null;
+      return tech ? { tech } : null;
     },
     yes: (s, r, a) => {
       if (a.tech) learn(s, r, a.tech);
-      s.players[0].ideas += 15;
+      s.players[0].ideas += ASK_N.teach!;
       moodBy(s, r, 2);
     },
     no: (s, r) => moodBy(s, r, -1),
@@ -222,12 +225,12 @@ export const ASKS: Record<AskId, AskDef> = {
     when: (s, r, k) => {
       const d = stance(s, r);
       if (s.turn < 30 || s.turn < d.calm || k.guard === null || k.army < k.guard || d.mood < -3 || d.mood > 3) return null;
-      const c = mine(s, 0).filter((x) => x.work >= 20).sort((a, b) => b.work - a.work)[0];
-      return c ? { city: c.id, n: 20 } : null;
+      const c = mine(s, 0).filter((x) => x.work >= ASK_N.tribute!).sort((a, b) => b.work - a.work)[0];
+      return c ? { city: c.id } : null;
     },
     yes: (s, r, a) => {
       const c = cityById(s, a.city);
-      giveWork(capitalOf(s, r), takeWork(c?.owner === 0 ? c : undefined, a.n ?? 20));
+      giveWork(capitalOf(s, r), takeWork(c?.owner === 0 ? c : undefined, ASK_N.tribute!));
       const d = stance(s, r);
       d.calm = s.turn + 30;
       d.threat = null;
@@ -241,9 +244,9 @@ export const ASKS: Record<AskId, AskDef> = {
   /** A race to the Great Pod: the loser gives the winner 30 work. */
   race: {
     who: 2,
-    when: (s, r) => (knows(s, 0, 'bronze') && knows(s, r, 'bronze') && podOwner(s) < 0 ? { n: 30 } : null),
+    when: (s, r) => (knows(s, 0, 'bronze') && knows(s, r, 'bronze') && podOwner(s) < 0 ? {} : null),
     yes: (s, r) => {
-      stance(s, r).promise = { id: 'race', until: s.turn + 80, n: 30 };
+      stance(s, r).promise = { id: 'race', until: s.turn + 80, n: ASK_N.race! };
       moodBy(s, r, 1);
     },
     no: (s, r) => moodBy(s, r, -1),
@@ -289,11 +292,11 @@ export const ASKS: Record<AskId, AskDef> = {
     when: (s, r) => {
       if (s.turn < 30) return null;
       const tech = techToShare(s, r, warTech);
-      return tech ? { tech, n: 30 } : null;
+      return tech ? { tech } : null;
     },
     yes: (s, r, a) => {
       if (a.tech) learn(s, r, a.tech);
-      giveWork(capitalOf(s, 0), a.n ?? 30);
+      giveWork(capitalOf(s, 0), ASK_N.arms!);
       moodBy(s, r, 2);
     },
     no: (s, r) => moodBy(s, r, -1),
@@ -364,7 +367,7 @@ export function makeAsk(s: GameState, r: number, k: Sense): AskCtx | null {
     if (ASKS[id].who !== r || d.asks[id] !== undefined) continue;
     const ctx = ASKS[id].when(s, r, k);
     if (!ctx) continue;
-    const a: AskCtx = { id, turn: s.turn, ...ctx };
+    const a: AskCtx = { id, turn: s.turn, n: ASK_N[id], ...ctx };
     d.asks[id] = s.turn;
     d.open = a;
     return a;
