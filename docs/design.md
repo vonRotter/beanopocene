@@ -266,12 +266,31 @@ the board highlights what is possible (where a unit can go, where a city can be 
 Rival levels: **easy** (slower rivals that never attack first), **normal**, and **hard** (rivals
 get a head start in work and ideas).
 
+### As built (milestone 6)
+
+- **Levels** (`GameState.level`, chosen on New game; `RIVAL_PACE` and `HARD_START` in `rules/game.ts`): the
+  rivals' work and ideas each turn are multiplied by 0.75 (easy), 1, or 1.25 (hard); yours never are. Hard
+  rivals also start with 30 ideas and 15 work in their first city. Easy rivals never threaten or declare war,
+  for anger or for strength; if you start one, they fight it and offer peace as usual. In a 150-turn run with a
+  passive player (seeds 11, 42, 2026), the rivals knew 10–15 techs at turn 100 on easy, 11–18 on normal, and
+  16–20 on hard: a real but modest gap. The level matters most for war (easy) and the wonder race (hard).
+- **Sprout** (`src/help.ts`, `GameState.help`): nine steps. Five wait for an action (move, found, build,
+  research, end the turn); the build step can also be passed with "Got it", since the first city already
+  builds a Stick-bean. Then four tips: keep exploring (after the first turn), meeting a rival (when one is
+  met), the planet (when health first drops below 100), and the ways to win (from turn 20). A step the player
+  already did on their own is passed without being shown. The thing to press glows. Sprout is on by default
+  for a new game (the toggle on the level menu is remembered per profile), off for older saves, and can be
+  turned on or off in the pause menu. Without Sprout the full controls list shows once at the start.
+- **Sound** (`src/ui/sound.ts`): Web Audio notes and filtered noise, no files. Many beans walking at once make
+  one hop, not a crowd. Off with M or in the pause menu, kept per profile.
+- Saves are version 7 (older saves load as normal games without Sprout).
+
 ## Controls
 
 - **Mouse:** click a unit or a city to select it; click a tile to move there (a path is shown
   first; a second click confirms); drag or use the edges to pan; wheel to zoom.
 - **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
-  needs orders; F fortify, B found a city, Z wait.
+  needs orders; F fortify, B found a city, Z wait, U upgrade, M sound.
 - **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
 
 ## Look

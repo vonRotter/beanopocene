@@ -8,9 +8,19 @@ It is a guest game of [Couch Party Island](https://vonrotter.github.io/couch/): 
 cabinet with the island's profile, saves per profile, and has a way back. The design, the owner's decisions,
 and the milestone plan are in [`docs/design.md`](docs/design.md).
 
-## State: wonders and winning (milestone 5)
+## State: help, levels, and sound (milestone 6)
 
 What works now:
+
+- A new game asks how strong the rivals are. **Easy:** they make three quarters of the work and ideas and never
+  start a war (they fight back if you start one). **Normal:** the same rules as you. **Hard:** they start with
+  some ideas and work and make a quarter more.
+- **Sprout**, an advisor bean, walks a new player through the first turn one step at a time: move the Scout,
+  found a city, choose a build, choose research, end the turn. Each step waits for the player and makes the
+  button to press glow. Later tips come when the game gets there (meeting a rival, the planet getting sick,
+  the ways to win). Sprout can be skipped, and turned on or off in the pause menu.
+- Little sounds, made in the browser (no sound files): footsteps, a new city, a finished build, a new idea,
+  fights, wonders, war and peace, and winning. M (or the pause menu) turns them off.
 
 - A world made from a seed: continents, coasts, rivers that run to the sea, hills, mountain ridges, forests,
   marsh, desert, snow, and bonus tiles (berries, fish, clay, stone). The unexplored map is under clouds.
@@ -25,7 +35,8 @@ What works now:
   people's colour. Cities work only their own people's land; no city can be founded in another's.
 - Two rival peoples think for themselves: they explore with a Scout, found cities, research, build, work their
   land, and guard their cities. Lady Lima's League is slow to war and likes trade; Old Fava's Folk spread fast
-  and take chances. They have the same rules as you (no extra work or ideas) and see only what they have seen.
+  and take chances. On Normal they have the same rules as you (no extra work or ideas), and they see only what
+  they have seen.
 - Fights: pick a fighter and click an enemy to see the odds in words ("likely win", "risky", "likely loss"),
   click again to attack. A beaten bean runs home in a puff of dust. Slingers throw from two tiles away. Beans
   that never fight (Seeders, Scouts, Gardeners) run home from enemy fighters; an empty city at war is taken.
@@ -74,7 +85,8 @@ Next (from the design): Sprout's step-by-step help, difficulty levels, sound, an
 | Peoples (peace, war, trade, Green Pact) | P (or the button in the top bar) |
 | The planet | G (or the globe in the top bar) |
 | Ways to win, points, wonders | V (or the trophy in the top bar) |
-| Pause | Esc |
+| Sound on or off | M |
+| Pause (Sprout's help, sound, controls) | Esc |
 
 ## Run it
 
@@ -85,6 +97,7 @@ npm test           # the rules (vitest)
 npm run build
 # a browser check against a running server (vite preview):
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium npm run smoke
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sprout and the levels
 ```
 
 Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workflows/pages.yml`), at
@@ -95,6 +108,7 @@ Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workfl
 - `src/rules/`: the rules, with no graphics (hexes, the world generator, moving, cities, the turn).
 - `src/render/`: the three.js board (instanced tiles and decorations, rivers, sea, clouds) and the pieces.
 - `src/ui/`: the HTML layer. `src/game.ts` ties it all together with the input.
+- `src/help.ts`: Sprout's steps. `src/ui/sound.ts`: the sounds.
 - `src/couch.ts`: the Couch Party Island link. `src/strings.ts`: every text the player sees.
 
 Built with three.js, TypeScript, and Vite.
