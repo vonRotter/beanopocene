@@ -309,6 +309,52 @@ try {
   s = await st();
   if (!s.players[1].dip.pact) fail('accepting should make a pact');
 
+  step('asks: Old Fava asks for work (say no), Lady Lima for a forest (say yes)');
+  await page.evaluate(() => {
+    const s = window.__bp.state(), c = s.cities.find((x) => x.owner === 0);
+    c.work = 30;
+    // the war from before is over: asks come in peace
+    Object.assign(s.players[2].dip, { war: false, since: s.turn - 10, mood: 0 });
+    s.players[2].dip.open = { id: 'tribute', turn: s.turn, city: c.id, n: 20 };
+    window.__bp.event({ kind: 'ask', owner: 2, ask: 'tribute', city: -1 });
+  });
+  await page.waitForSelector('.menu.speech .ask-if');
+  const fava = await page.textContent('.menu.speech');
+  if (!/Send 20 work/.test(fava) || !/If you say yes/.test(fava) || !/If you say no/.test(fava) || !/may start a war/.test(fava)) fail(`the ask should say what each answer brings: ${fava}`);
+  if ((await page.$$('.menu.speech .items button')).length !== 2) fail('an ask has two buttons');
+  await snap('ask-fava');
+  await page.click('.menu.speech .items button:nth-child(2)');
+  await page.waitForTimeout(300);
+  s = await st();
+  if (s.players[2].dip.threat?.why !== 'no' || s.players[2].dip.open) fail(`saying no to Fava should bring a threat: ${JSON.stringify(s.players[2].dip.threat)}`);
+  if (!/is angry/.test(await page.textContent('.toasts'))) fail('a toast should say Fava is angry');
+  await page.evaluate(() => {
+    const s = window.__bp.state();
+    s.players[1].dip.open = { id: 'forest', turn: s.turn, n: 25 };
+    window.__bp.event({ kind: 'ask', owner: 1, ask: 'forest', city: -1 });
+  });
+  await page.waitForSelector('.menu.speech .ask-if');
+  if (!/plant a new forest/.test(await page.textContent('.menu.speech'))) fail('Lima should ask for a forest');
+  await snap('ask-lima');
+  await page.click('.menu.speech .items button.primary');
+  await page.waitForTimeout(300);
+  s = await st();
+  if (s.players[1].dip.promise?.id !== 'forest') fail('saying yes to Lima should make a promise');
+  await page.evaluate(() => { for (const p of window.__bp.state().players) p.seen.fill(1); });
+  await bp('redraw');
+  await bp('peoples');
+  await page.waitForSelector('.menu.peoples');
+  const ppl = await page.textContent('.menu.peoples');
+  if (!/Your promise: plant a forest/.test(ppl) || !/They threatened you/.test(ppl)) fail(`the Peoples card should show the promise and the threat: ${ppl}`);
+  await snap('peoples-promise');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  await page.evaluate(() => {
+    const s = window.__bp.state();
+    s.players[1].dip.promise = null;
+    s.players[2].dip.threat = null;
+  });
+
   step('a wonder: the city panel offers it, the city finishes it');
   await page.evaluate(() => {
     const s = window.__bp.state();
