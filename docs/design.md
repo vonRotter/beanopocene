@@ -284,6 +284,10 @@ get a head start in work and ideas).
 - **Sound** (`src/ui/sound.ts`): Web Audio notes and filtered noise, no files. Many beans walking at once make
   one hop, not a crowd. Off with M or in the pause menu, kept per profile.
 - Saves are version 7 (older saves load as normal games without Sprout).
+- **Play-through:** a 200-turn browser game (seed 777, a simple scripted player) ran without console errors.
+  Turns took about 0.5 s at turn 50 and 0.75 s at turn 200 in headless Chromium, and Lima won by care at
+  turn 200. With software rendering, frames fell from about 5 to 3 per second as units grew from about 10 to
+  218 (most of them the scripted player's idle Stick-beans), so frame time scales with the number of units.
 
 ## Controls
 
