@@ -16,7 +16,7 @@ import { cityFootprint, footprint } from './rules/planet';
 import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, scoreOf, wonderCity, WONDER_KINDS, type WonderKind } from './rules/wonders';
 import type { BuildingKind } from './rules/buildings';
 import {
-  buildCost, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
+  buildCost, passengers, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
@@ -24,7 +24,7 @@ import { center, neighbors, tileAt, tileDist } from './rules/hex';
 import type { BuildId, City, GameState } from './rules/state';
 import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
-import { UNITS, type Unit } from './rules/units';
+import { isBoat, UNITS, type Unit } from './rules/units';
 import { t, the, yieldText, type StringKey } from './strings';
 import { css, Hud } from './ui/hud';
 
@@ -226,7 +226,13 @@ export class Game {
   private spot(u: Unit): THREE.Vector3 {
     const s = this.s!;
     const p = this.board!.top(u.at);
-    const here = unitsAt(s, u.at).sort((a, b) => a.id - b.id);
+    // beans in a boat sit on it, in front of whoever steers
+    if (u.aboard >= 0) {
+      const crew = unitsAt(s, u.at).filter((o) => o.aboard === u.aboard).sort((a, b) => a.id - b.id);
+      const seat = [[0, 0.12], [0.16, 0.28], [-0.16, 0.28]][Math.min(crew.indexOf(u), 2)];
+      return p.add(new THREE.Vector3(seat[0], 0.06, seat[1]));
+    }
+    const here = unitsAt(s, u.at).filter((o) => o.aboard < 0).sort((a, b) => a.id - b.id);
     const k = here.indexOf(u);
     const inCity = !!cityAt(s, u.at);
     const offs = inCity ? [[0, 0.64], [0.56, 0.34], [-0.56, 0.34], [0.6, -0.3], [-0.6, -0.3]] : [[0, 0.05], [0.26, 0.22], [-0.26, 0.22], [0.26, -0.18], [-0.26, -0.18]];
@@ -247,6 +253,12 @@ export class Game {
     for (const u of s.units) {
       let v = this.units.get(u.id);
       const shown = u.owner === 0 || !!this.vis[u.at];
+      if (v && v.kind !== u.kind) {
+        // upgraded: a new look
+        this.scene.remove(v.group);
+        this.units.delete(u.id);
+        v = undefined;
+      }
       if (!v) {
         v = new UnitView(u.id, u.kind, s.players[u.owner].color);
         this.units.set(u.id, v);
@@ -260,6 +272,7 @@ export class Game {
       }
       v.tile = u.at;
       v.setHp(u.hp);
+      v.setRiding(u.aboard >= 0);
       v.group.visible = shown;
     }
     for (const c of s.cities) {
@@ -523,6 +536,22 @@ export class Game {
     this.hud.toast(t('toast.founded', { name: c.name }), 4);
     this.save();
     this.selectCity(c);
+  }
+
+  private doUpgrade(): void {
+    const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
+    if (!u || !upgrade(this.s!, u)) return;
+    // a new look: the old view goes, sync makes the new one
+    const v = this.units.get(u.id);
+    if (v) {
+      this.scene.remove(v.group);
+      this.units.delete(u.id);
+    }
+    this.puff(this.board!.top(u.at));
+    this.hud.toast(t('toast.upgraded', { unit: t(`unit.${u.kind}` as StringKey) }));
+    this.sync();
+    this.refresh();
+    this.save();
   }
 
   private fortify(): void {
@@ -1107,6 +1136,13 @@ export class Game {
       if (u.kind === 'seeder') acts.push(`<button data-act="found" class="primary" ${why ? 'disabled' : ''}>${t('act.found')}</button>`);
       if (u.job) acts.push(`<button data-act="stopwork">${t('act.stopWork')}</button>`);
       if (u.goal >= 0) acts.push(`<button data-act="stop">${t('act.stop')}</button>`);
+      const up = upgradeOf(s, u), upCity = cityAt(s, u.at);
+      if (up && upCity?.owner === 0) {
+        const no = upgradeProblem(s, u), cost = upgradeCost(u.kind, up);
+        const tip = no === 'noWork' ? t('why.noWork', { n: cost, has: upCity.work }) : no ? t(`why.${no}` as StringKey) : t(`unitInfo.${up}` as StringKey);
+        acts.push(`<button data-act="upgrade" class="upgrade" ${no ? 'disabled' : ''} title="${tip}"><b>${t('act.upgrade', { unit: t(`unit.${up}` as StringKey) })}</b>` +
+          `<span>${t('act.upgradeCost', { n: cost, city: upCity.name })}</span></button>`);
+      }
       if (!u.job) {
         acts.push(`<button data-act="fortify">${u.fortified ? t('act.wake') : t('act.fortify')}</button>`);
         acts.push(`<button data-act="wait">${t('act.wait')}</button>`);
@@ -1126,6 +1162,10 @@ export class Game {
       }
       let status = t('unit.moves', { left: this.movesText(u.moves), all: this.movesText(maxMoves(s, u)) });
       if (u.hp < 10) status += ` · ${t('unit.hp', { hp: u.hp })}`;
+      if (isBoat(u)) status += ` · ${t('unit.carries', { n: passengers(s, u).length, m: UNITS[u.kind].carries ?? 0 })}`;
+      const boat = u.aboard >= 0 ? s.units.find((o) => o.id === u.aboard) : undefined;
+      const riding = boat ? `<p class="info riding">⛵ ${t('unit.riding', { boat: t(`unit.${boat.kind}` as StringKey) })}</p>` :
+        isBoat(u) && !passengers(s, u).length ? `<p class="info riding">⛵ ${t('unit.boatHelp')}</p>` : '';
       if (u.job) {
         const job = t(`job.${u.job.kind}` as StringKey);
         status = u.job.left <= 1 ? t('unit.working1', { job }) : t('unit.working', { job, n: u.job.left });
@@ -1137,11 +1177,12 @@ export class Game {
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${t(`unit.${u.kind}` as StringKey)}</h2>` +
         `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: UNITS[u.kind].attack, d: UNITS[u.kind].defense })}</span>` : ''}</p><p class="status">${status}</p>` +
-        (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') + this.attackHtml(u) +
+        (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') + riding + this.attackHtml(u) +
         `<div class="acts">${acts.join('')}</div>` + jobs;
       p.querySelector('[data-act="found"]')?.addEventListener('click', () => this.found());
       p.querySelector('[data-act="fortify"]')?.addEventListener('click', () => this.fortify());
       p.querySelector('[data-act="wait"]')?.addEventListener('click', () => this.wait());
+      p.querySelector('[data-act="upgrade"]')?.addEventListener('click', () => this.doUpgrade());
       p.querySelector('[data-act="stop"]')?.addEventListener('click', () => this.stopWalking());
       p.querySelector('[data-act="stopwork"]')?.addEventListener('click', () => this.stopJob());
       p.querySelectorAll<HTMLButtonElement>('[data-job]').forEach((el) => el.addEventListener('click', () => this.doJob(el.dataset.job as Job)));
@@ -1321,6 +1362,7 @@ export class Game {
       else if (e.key === 'b' || e.key === 'B') this.found();
       else if (e.key === 'f' || e.key === 'F') this.fortify();
       else if (e.key === 'z' || e.key === 'Z') this.wait();
+      else if (e.key === 'u' || e.key === 'U') this.doUpgrade();
       else if (e.key === 'r' || e.key === 'R') this.showResearch();
       else if (e.key === 'p' || e.key === 'P') this.showPeoples();
       else if (e.key === 'g' || e.key === 'G') this.showPlanet();

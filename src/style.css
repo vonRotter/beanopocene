@@ -239,3 +239,8 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .menu.victory .card { max-width: 520px; }
 .menu.victory.mine h1 { color: #b8860b; }
 .menu.victory .small { color: #8a7d5a; }
+
+/* war: boats and upgrades */
+.acts button.upgrade { display: inline-flex; flex-direction: column; align-items: flex-start; border-color: #9cc7ff; background: #f0f6ff; }
+.acts button.upgrade span { font-size: 12px; color: #6a7a9a; font-weight: 500; }
+.panel .riding { color: #3a6a9a; }

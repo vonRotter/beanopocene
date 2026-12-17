@@ -85,19 +85,40 @@ About 20 techs in three eras. Each opens units, buildings, or improvements.
 Beans with tools and outfits. Units are defeated without injury: a beaten bean drops its tool and
 runs home in a puff of dust.
 
-| Unit | Era | Does |
-|---|---|---|
-| Seeder | Sprout | founds a city (uses up the unit) |
-| Gardener | Sprout | builds farms, mines, roads; clears or plants forest |
-| Scout | Sprout | moves 3; explores |
-| Stick-bean | Sprout | basic fighter and guard |
-| Slinger | Sprout | attacks from 2 tiles away |
-| Reed boat | Sprout | carries 2 units along coasts |
-| Bronze guard | Sprout | strong defender |
-| Steam crawler | Steam | strong attacker; smoky |
-| Rifle bean | Steam | strong defender |
-| Steamship | Steam | carries 4 units, goes to sea |
-| Spark rover | Spark | fast, strong, clean |
+| Unit | Tech | Attack / defence / moves | Does |
+|---|---|---|---|
+| Seeder | (start) | – / 1 / 1 | founds a city (uses up the unit) |
+| Gardener | Farming | – / 1 / 1 | builds farms, mines, roads; clears or plants forest |
+| Scout | (start) | – / 1 / 3 | explores |
+| Stick-bean | (start) | 2 / 2 / 1 | basic fighter and guard; becomes a Bronze guard, then a Rifle bean |
+| Slinger | Stone Tools | 3 / 1 / 1 | throws from 2 tiles away; becomes a Flinger |
+| Beetle rider | the Wheel | 3 / 1 / 2 | quick attacker; becomes a Steam crawler, then a Spark rover |
+| Canoe | Reed Boats | – / 1 / 3 | carries 2 beans over water; never fights; becomes a Steam boat |
+| Bronze guard | Bean Bronze | 2 / 4 / 1 | strong defender |
+| Flinger | Ironwork | 6 / 1 / 1 | a catapult: throws from 2 tiles away |
+| Steam crawler | Steam Power | 9 / 4 / 2 | strong attacker; smoky |
+| Steam boat | Steam Power | 6 / 5 / 4 | carries 3 beans, sinks boats, fires at the shore |
+| Rifle bean | Rifles | 5 / 7 / 1 | strong defender |
+| Spark rover | Spark | 12 / 9 / 3 | fast, strong, clean |
+
+### War over the water (as built)
+
+- Boats are built only in cities by the water, go on water, and come into their people's harbours. A bean
+  steps into a boat from the shore or a harbour (it costs a move); the boat carries it; it steps off onto
+  land next to the boat. Paths for beans never cross water on their own.
+- At sea only fighting boats defend: beans riding in a boat do not. A Steam boat fights other boats, and
+  fires at the shore like a throw (three rounds; it cannot be beaten that way). Beans hit boats only by
+  throwing. A beaten boat's beans swim home; a Canoe chased by a fighter goes home with its beans.
+- Boats never take cities.
+- Rivals across the water gather an army at the harbour nearest to your city, build a boat there, sail to
+  your shore, and march inland. In tests on four maps where the rival was across the water, all four landed
+  an army within 60 turns of war, and two of them took a city.
+
+### Upgrades
+
+An old fighter standing in one of your cities can become the newest unit of its line that your people
+know (it may skip a step). It costs the city's stored work: the new unit's cost less half of the old one's,
+and it uses the unit's turn. Rivals upgrade their fortified guards when their cities have the work.
 
 Combat compares attack and defence (with terrain, fortifying, and health) and has a little chance.
 Before attacking, the game shows how likely a win is in words ("likely win", "risky",

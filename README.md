@@ -41,6 +41,10 @@ What works now:
 - Green Pact: no Factories for either side. The Lima League offers one when the planet starts to suffer; the
   Fava Folk only when the haze is plain to see (and they stop asking after two refusals). Building a Factory
   under a pact breaks it, and every people remembers. A pact also holds back a rival's war of strength.
+- War like Civilization, gentler: 13 kinds of units over three ages, among them Beetle riders, Flingers (a
+  catapult), Canoes, and Steam boats. Boats carry beans over the water, Steam boats fight at sea and fire at
+  the shore, and the rivals ship armies across the water to reach you. An old fighter in a city can be
+  upgraded to the newest of its line with the city's work (U).
 - Six wonders, one of each in the world: the Great Pod, the Lantern Tower, the Story Tree, the Clockwork
   Hall, the Seed Vault, and the World Garden. The rivals race for them too, and a finished wonder shows on its
   city.
@@ -64,6 +68,8 @@ Next (from the design): Sprout's step-by-step help, difficulty levels, sound, an
 | Next unit | Tab |
 | Attack | pick a fighter, click an enemy (odds are shown), click again |
 | Found a city / fortify / wait | B / F / Z |
+| Upgrade an old fighter (in a city) | U |
+| Into a boat / off a boat | pick a bean, click its boat next to the shore; from the boat, click land next to it |
 | Research | R (or the bulb in the top bar) |
 | Peoples (peace, war, trade, Green Pact) | P (or the button in the top bar) |
 | The planet | G (or the globe in the top bar) |

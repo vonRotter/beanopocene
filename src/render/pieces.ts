@@ -130,7 +130,78 @@ export class UnitView {
       else this.group.add(mesh(geo('lamp', () => new THREE.SphereGeometry(0.04, 8, 6)), toon(0x7ae0ff, { emissive: 0x2a7090 }), 0, 0.14, 0.3));
       this.body.scale.setScalar(0.75);
       this.lift = 0.12;
+    } else if (kind === 'rider') {
+      // the bean rides a big shiny beetle
+      const shell = toon(0x2f6b4f), dark = toon(0x1f3a30);
+      this.group.add(mesh(geo('beetle', () => new THREE.SphereGeometry(0.2, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.7, 1.35)), shell, 0, 0.05, 0));
+      this.group.add(mesh(geo('beetleLine', () => new THREE.BoxGeometry(0.012, 0.02, 0.5)), dark, 0, 0.19, 0));
+      this.group.add(mesh(geo('beetleHead', () => new THREE.SphereGeometry(0.08, 10, 8)), dark, 0, 0.09, 0.27));
+      for (const sx of [-1, 1]) {
+        this.group.add(mesh(geo('antenna', () => new THREE.CylinderGeometry(0.006, 0.006, 0.14, 4).rotateX(-0.8)), dark, sx * 0.04, 0.17, 0.33));
+        for (const z of [-0.14, 0, 0.14]) {
+          const leg = mesh(geo('bLeg', () => new THREE.CylinderGeometry(0.01, 0.01, 0.12, 4).rotateZ(0.9)), dark, sx * 0.2, 0.04, z);
+          leg.scale.x = sx;
+          this.group.add(leg);
+        }
+      }
+      // a little lance
+      const l = mesh(geo('lance', () => new THREE.CylinderGeometry(0.01, 0.014, 0.5, 5)), wood, 0.13, 0.32, 0.1);
+      l.rotation.x = 0.5;
+      this.body.add(l);
+      this.body.scale.setScalar(0.75);
+      this.lift = 0.16;
+    } else if (kind === 'flinger') {
+      // a wooden catapult with a pea in its cup, and the bean beside it
+      const f = new THREE.Group();
+      f.position.set(-0.17, 0, 0.02);
+      // side on to the camera, so the throwing arm reads
+      f.rotation.y = Math.PI / 2;
+      f.add(mesh(geo('catBase', () => new THREE.BoxGeometry(0.2, 0.05, 0.3).translate(0, 0.05, 0)), wood));
+      for (const sx of [-1, 1]) {
+        f.add(mesh(geo('catWheel', () => new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10).rotateZ(Math.PI / 2)), toon(0x5a3a22), sx * 0.11, 0.05, 0.1));
+        f.add(mesh(geo('catWheel', () => new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10).rotateZ(Math.PI / 2)), toon(0x5a3a22), sx * 0.11, 0.05, -0.1));
+      }
+      // two posts and a crossbar, and the throwing arm leaning back with a pea in its cup
+      for (const sx of [-1, 1]) f.add(mesh(geo('catPost', () => new THREE.BoxGeometry(0.03, 0.22, 0.03).translate(0, 0.11, 0)), wood, sx * 0.07, 0.06, 0.02));
+      f.add(mesh(geo('catBar', () => new THREE.BoxGeometry(0.17, 0.03, 0.03)), toon(0x5a3a22), 0, 0.28, 0.02));
+      const arm = mesh(geo('catArm', () => new THREE.BoxGeometry(0.045, 0.045, 0.36).translate(0, 0, -0.16)), wood, 0, 0.12, 0.1);
+      arm.rotation.x = -0.75;
+      f.add(arm);
+      f.add(mesh(geo('catCup', () => new THREE.SphereGeometry(0.045, 8, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2)), toon(0x5a3a22), 0, 0.36, -0.13));
+      f.add(mesh(geo('catPea', () => new THREE.SphereGeometry(0.04, 8, 6)), toon(0x7cc95a), 0, 0.38, -0.13));
+      this.group.add(f);
+      this.body.position.x = 0.12;
+      this.body.scale.setScalar(0.85);
+    } else if (kind === 'canoe' || kind === 'steamer') {
+      // a boat on the water, with the bean at the back: paddling a canoe, or captain of a steam boat
+      this.base.visible = false;
+      const steam = kind === 'steamer';
+      if (steam) {
+        this.group.add(mesh(geo('stHull', () => new THREE.CapsuleGeometry(0.17, 0.5, 4, 12).rotateX(Math.PI / 2).scale(1, 0.55, 1)), toon(0x3a3a44), 0, 0.04, 0));
+        this.group.add(mesh(geo('stDeck', () => new THREE.BoxGeometry(0.28, 0.03, 0.56)), toon(0xb07a4a), 0, 0.12, 0));
+        this.group.add(mesh(geo('stStripe', () => new THREE.CapsuleGeometry(0.172, 0.5, 4, 12).rotateX(Math.PI / 2).scale(1, 0.12, 1)), toon(0xd9534f), 0, 0.08, 0));
+        this.group.add(mesh(geo('stCabin', () => new THREE.BoxGeometry(0.18, 0.12, 0.16)), toon(0xf2eee4), 0, 0.19, -0.05));
+        this.group.add(mesh(geo('stFunnel', () => new THREE.CylinderGeometry(0.04, 0.045, 0.2, 10)), toon(0xd9534f), 0, 0.33, 0.02));
+        this.body.add(mesh(geo('capHat', () => new THREE.CylinderGeometry(0.11, 0.12, 0.06, 12)), toon(0x22314f), 0, 0.42, 0));
+        this.body.position.z = -0.22;
+        this.lift = 0.1;
+      } else {
+        this.group.add(mesh(geo('canoe', () => new THREE.CapsuleGeometry(0.1, 0.5, 4, 10).rotateX(Math.PI / 2).scale(1, 0.5, 1)), toon(0x9a6a3e), 0, 0.03, 0));
+        this.group.add(mesh(geo('canoeIn', () => new THREE.CapsuleGeometry(0.08, 0.46, 4, 10).rotateX(Math.PI / 2).scale(1, 0.3, 1)), toon(0x6a4426), 0, 0.06, 0));
+        const paddle = mesh(geo('paddle', () => new THREE.CylinderGeometry(0.01, 0.01, 0.36, 4)), wood, 0.13, 0.18, -0.2);
+        paddle.rotation.x = 0.6;
+        this.body.add(paddle);
+        this.body.position.z = -0.2;
+        this.lift = 0.02;
+      }
+      this.body.scale.setScalar(0.7);
     }
+  }
+
+  /** Beans riding in a boat are drawn smaller, so they fit in it. */
+  setRiding(on: boolean): void {
+    this.group.scale.setScalar(on ? UNIT_SCALE * 0.6 : UNIT_SCALE);
+    this.base.visible = !on && !(this.kind === 'canoe' || this.kind === 'steamer');
   }
 
   /** Puts the bean somewhere at once. */

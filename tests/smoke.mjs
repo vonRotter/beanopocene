@@ -186,7 +186,7 @@ try {
       const b = ring(a).find((j) => j !== city.at && open(j));
       if (b === undefined) continue;
       for (const i of [a, b]) { s.tiles[i].t = 'plains'; s.tiles[i].river = false; }
-      const mk = (owner, at) => ({ id: s.nextId++, owner, kind: owner === 0 ? 'crawler' : 'stick', at, moves: owner === 0 ? 2 : 1, hp: 10, fortified: false, skip: false, goal: -1, job: null });
+      const mk = (owner, at) => ({ id: s.nextId++, owner, kind: owner === 0 ? 'crawler' : 'stick', at, moves: owner === 0 ? 2 : 1, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 });
       const mine = mk(0, a), theirs = mk(2, b);
       s.units.push(mine, theirs);
       return { mine: mine.id, theirs: theirs.id, a, b };
@@ -362,6 +362,90 @@ try {
   }
   await endTurns(1);
   if (await page.isVisible('.menu.victory')) fail('the victory screen should come once');
+
+  step('a canoe: a bean steps in, the canoe carries it');
+  const sea = await page.evaluate(() => {
+    const s = window.__bp.state();
+    const c = s.cities.find((x) => x.owner === 0);
+    const w = s.w, odd = (Math.floor(c.at / w)) & 1;
+    const ring = (at) => {
+      const r = Math.floor(at / w), cc = at % w, o = r & 1;
+      return [[1, 0], [-1, 0], [o ? 1 : 0, -1], [o ? 0 : -1, -1], [o ? 1 : 0, 1], [o ? 0 : -1, 1]]
+        .map(([dc, dr]) => (r + dr) * w + cc + dc).filter((i) => i >= 0 && i < s.tiles.length);
+    };
+    void odd;
+    // a little bay next to the city (the test makes the sea)
+    const near = ring(c.at);
+    const bay = near.find((j) => !s.units.some((u) => u.at === j));
+    const more = ring(bay).filter((j) => j !== c.at && !near.includes(j) && !s.cities.some((x) => x.at === j) && !s.units.some((u) => u.at === j));
+    for (const j of [bay, ...more]) { s.tiles[j].t = 'coast'; s.tiles[j].river = false; s.tiles[j].imp = null; s.tiles[j].road = false; }
+    s.players[0].known.push('boats');
+    const mk = (kind, at) => { const u = { id: s.nextId++, owner: 0, kind, at, moves: kind === 'canoe' ? 3 : 1, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 }; s.units.push(u); return u; };
+    const boat = mk('canoe', bay);
+    const bean = mk('stick', c.at);
+    return { bay, next: more[0], boat: boat.id, bean: bean.id, city: c.at };
+  });
+  await page.evaluate(() => window.__bp.rebuild());
+  await bp('redraw');
+  await bp('lookAt', sea.bay);
+  await page.waitForTimeout(500);
+  const hp = await bp('screenOf', sea.city);
+  for (let k = 0; k < 10 && (await bp('sel'))?.id !== sea.bean; k++) {
+    await page.keyboard.down('Shift');
+    await page.mouse.click(hp.x, hp.y);
+    await page.keyboard.up('Shift');
+  }
+  if ((await bp('sel'))?.id !== sea.bean) fail('could not pick the bean in the city');
+  const bayPos = await bp('screenOf', sea.bay);
+  await page.mouse.click(bayPos.x, bayPos.y);
+  await page.mouse.click(bayPos.x, bayPos.y);
+  await page.waitForTimeout(500);
+  s = await st();
+  if (s.units.find((u) => u.id === sea.bean).aboard !== sea.boat) fail('the bean should be in the canoe');
+  if (sea.next !== undefined) {
+    for (let k = 0; k < 6 && (await bp('sel'))?.id !== sea.boat; k++) await page.mouse.click(bayPos.x, bayPos.y);
+    if ((await bp('sel'))?.id !== sea.boat) fail('could not pick the canoe');
+    if (!/Carries 1 of 2/.test(await page.textContent('.panel'))) fail('the canoe should say it carries one');
+    const np = await bp('screenOf', sea.next);
+    await page.mouse.click(np.x, np.y);
+    await page.mouse.click(np.x, np.y);
+    await page.waitForTimeout(700);
+    s = await st();
+    if (s.units.find((u) => u.id === sea.bean).at !== sea.next) fail('the canoe should carry the bean');
+  }
+  await snap('canoe');
+
+  step('the new units, and an upgrade with U');
+  await page.evaluate((city) => {
+    const s = window.__bp.state();
+    s.players[0].known.push(...['fire', 'stone', 'wheel', 'bronze', 'iron', 'steam'].filter((k) => !s.players[0].known.includes(k)));
+    const c = s.cities.find((x) => x.owner === 0);
+    c.work = 200;
+    const land = s.tiles.map((t, i) => i).filter((i) => ['meadow', 'plains', 'hills', 'desert'].includes(s.tiles[i].t) && !s.units.some((u) => u.at === i) && !s.cities.some((x) => x.at === i));
+    const near = land.sort((a, b) => Math.abs(a % s.w - city % s.w) + Math.abs(Math.floor(a / s.w) - Math.floor(city / s.w)) - (Math.abs(b % s.w - city % s.w) + Math.abs(Math.floor(b / s.w) - Math.floor(city / s.w))));
+    const mk = (kind, at) => s.units.push({ id: s.nextId++, owner: 0, kind, at, moves: 1, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 });
+    mk('rider', near[0]);
+    mk('flinger', near[1]);
+    const water = s.tiles.map((t, i) => i).find((i) => s.tiles[i].t === 'coast' && !s.units.some((u) => u.at === i));
+    if (water !== undefined) mk('steamer', water);
+    mk('stick', city);
+  }, sea.city);
+  await bp('redraw');
+  await page.waitForTimeout(600);
+  await snap('new-units');
+  const oldStick = (await st()).units.filter((u) => u.kind === 'stick' && u.at === sea.city && u.owner === 0).at(-1);
+  for (let k = 0; k < 10 && (await bp('sel'))?.id !== oldStick.id; k++) {
+    await page.keyboard.down('Shift');
+    await page.mouse.click(hp.x, hp.y);
+    await page.keyboard.up('Shift');
+  }
+  if ((await bp('sel'))?.id !== oldStick.id) fail('could not pick the stick-bean in the city');
+  if (!/Upgrade to Bronze guard/.test(await page.textContent('.panel'))) fail(`the upgrade button should offer the newest: ${await page.textContent('.panel')}`);
+  await snap('upgrade');
+  await page.keyboard.press('u');
+  await page.waitForTimeout(300);
+  s = await st();
+  if (s.units.find((u) => u.id === oldStick.id).kind !== 'guard') fail('U should upgrade the bean');
 
   step('zoomed out');
   await page.mouse.move(640, 360);
