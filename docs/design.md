@@ -254,12 +254,72 @@ The rivals, each a bean people with a leader and a personality:
   order (Lima: granary and library first; Fava: workshop and walls first). Fighters never exceed the guards
   plus, at war, a small army of about one for every two cities: no crowds.
 - **Mood toward you:** fighters in their land annoy them (a warning first); quiet years at peace and a trade
-  deal mend things. Lima goes to war only when angry (mood -6); Fava at mood -4, or when much stronger
-  than you after turn 40, but then it threatens first and waits at least 8 turns.
+  deal mend things. Lima goes to war only when angry (mood -6); Fava at mood -4, or after a threat (see
+  "Rivals with their own minds" below for how that works now).
 - **At war:** they attack what is in reach when the odds are good enough (Lima 60%, Fava 40%), or when
   friends stand next to the target (each try wears the defender down); Slingers always throw; empty cities
   are walked into. After 8 turns of war they offer peace when losing, or now and then anyway.
 - Rivals keep the peace with each other in this milestone.
+
+### Rivals with their own minds (as built, after milestone 6)
+
+Measured with a headless simulator (the rivals' own code playing you), the rivals hardly ever went to war with a
+player who plays: Fava's war of strength needed 1.5 times your *whole* strength, which a guard in each city
+prevents. Both rivals researched the cheapest tech they could, so every game had the same order, and they asked
+you for nothing. Now:
+
+- **Research by liking** (`LIKES` and `chooseResearch` in `rules/ai.ts`): a tech's cost is divided by how much
+  the rival likes it (a step toward a liked tech is liked at 0.6 of it), times a seeded chance of 0.6 to 1.4; one
+  choice in seven is pure curiosity (the cheapest, by chance). Lima likes Leaf Letters, Medicine, and Wind and
+  Sun; Fava likes Bean Bronze, Steam Power, Factories, and Wind and Sun (it makes work).
+- **Threats and war** (`think`, `sense`, `threatHolds`): Fava compares his army (attack plus defence of his
+  fighters) with your guard near his border (2 for each of your cities within 5 tiles of one of his, plus your
+  fighters within 2 tiles of those cities). He threatens when his army is 1.5 times that guard ("you look
+  weak"), or 1.25 times it when he knows no place left to settle (land hunger), with a chance each turn of twice
+  his boldness, from turn 40. A no to some of his asks is a threat too (1.25 times). The war comes 8 to 20 turns
+  after the threat, only if the reason still holds; after 20 turns he backs down and says so. No threats under a
+  Green Pact, after he got what he asked for (30 or 50 turns), or for 30 turns after a peace. Easy rivals never
+  threaten or start a war.
+- **Asks** (`rules/asks.ts`): each once a game, from turn 20, at most one every 15 turns per rival, at peace, and
+  never while a promise to that rival runs. The card shows the leader's words, a line for yes and a line for
+  no, and two buttons.
+
+| Leader | Ask | When | Yes | No |
+|---|---|---|---|---|
+| Lima | plant a forest | health below 97, you know Farming | a promise for 25 turns: a new forest in your land brings 25 ideas | mood −1 |
+| Lima | no new Factory | you know Factories, no Green Pact with her | a promise for 20 turns: kept, 30 work to your capital; broken, mood −3 and no trade deal | mood −1 |
+| Lima | share libraries | both have a Leaf Library, she likes you | 30 ideas for you and 30 for her | mood −1 |
+| Lima | food in dry years | health below 70, a city with 15 food | that city gives her 15 food, mood +2 | mood −1 |
+| Lima | teach an idea | turn 25, a tech you know she could learn next | she learns it and sends 15 ideas, mood +2 | mood −1 |
+| Fava | 20 work | turn 30, his army at least your border guard | 20 work to him, no threats for 30 turns | mood −2 and a threat |
+| Fava | race to the Great Pod | both know Bean Bronze, nobody has the Pod | the loser gives the winner 30 work (nobody wins if Lima builds it) | mood −1 |
+| Fava | settle away from him | your Seeder within 4 tiles of his city | a promise for 30 turns: no new city within 5 tiles of his | mood −2 |
+| Fava | teach a fighter's idea | turn 30, a tech that opens a fighter he could learn next | he learns it and pays 30 work | mood −1 |
+| Fava | a city (land hunger) | no land left, a small city of yours near him | the city is his, no threats for 50 turns | mood −2 and a threat about land |
+| Fava | a city back | you hold a city his people founded | it goes back, no threats for 50 turns | mood −2 and a threat |
+
+  Lima's mood never falls below −4 because of an ask (she goes to war only at −6), so she turns cold but never
+  fights over one. A broken promise to Fava about settling is a threat. On Easy, a no is only a worse mood.
+- Saves stay version 7: a save without the new stance fields gets them on load (a threat from the last 20
+  turns is kept as a threat for being stronger).
+- **Measured** (the simulator, seeds 1–30 for each line, 200 turns; "you" played by the rivals' own code with
+  Lima's mind (builder) or Fava's (expander); it guards each city but never answers a threat by guarding more,
+  so the war numbers are an upper end for a player who listens; asks answered half yes, half no):
+
+| | before | after |
+|---|---|---|
+| distinct rival tech orders (first 15 techs, 60 per line) | 1 (4 on Easy) | 52–59 |
+| games with a war, Normal builder / expander / Hard / Easy | 1 / 0 / 4 / 0 of 30 | 8 / 17 / 13 / 0 of 30 |
+| war fights involving you, Normal builder (all 30 games) | 0 | 133 (in 7 games) |
+| diplomatic messages per 100 turns (active player) | 1.2–1.9 | 5.6–7.9 |
+| asks per game (active player / passive player) | 0 | 5.9–7.3 / 2.3 |
+| kinds of unit built by anyone (of 13), Normal builder | 7 | 9 |
+
+  Always saying yes: 5 of 30 Normal builder games had a war; always saying no: 9 (11 of 15 wars came after a
+  no). The "a city" and "a city back" asks are rare (in 1 to 7 of 30 games): the map seldom runs out of land.
+  A side effect of research by liking: Fava learns Steam Power and Factories about 10 to 15 turns sooner, so
+  the planet's Steam Age dip is deeper (median health at turn 125: Normal builder 43 → 38, Easy 57 → 38) and
+  care wins on Easy fell from 23 to 14 of 30 games (Normal builder 26 → 24).
 
 ## Wonders
 

@@ -56,6 +56,41 @@ export interface Stance {
   asked: number;
   /** A Green Pact with you: neither builds new Factories. */
   pact: boolean;
+  /** Asks it has made of you (ask → the turn), each at most once a game (asks.ts). */
+  asks: Partial<Record<AskId, number>>;
+  /** An ask waiting for your answer, or null. */
+  open: AskCtx | null;
+  /** A promise you made to one of its asks, checked every turn until it is kept or broken. */
+  promise: AskPromise | null;
+  /** It makes no threats before this turn (it got what it asked for). */
+  calm: number;
+  /** A threat it made (war may follow 8 to 20 turns later, if the reason still holds), or null. */
+  threat: { turn: number; why: ThreatWhy } | null;
+}
+
+/** Why a rival threatens you: it is much stronger than your fighters near its border, it has no land left to settle,
+ * or you said no to one of its asks. */
+export type ThreatWhy = 'weak' | 'land' | 'no';
+
+/** A rival's ask (Lady Lima's first, then Old Fava's). */
+export type AskId =
+  | 'forest' | 'quiet' | 'library' | 'harvest' | 'teach'
+  | 'tribute' | 'race' | 'border' | 'arms' | 'land' | 'return';
+
+/** An ask as it was made: the city, the tech, or the amount it is about. */
+export interface AskCtx {
+  id: AskId;
+  turn: number;
+  city?: number;
+  tech?: TechId;
+  n?: number;
+}
+
+/** A promise: what it is about, until when, and a count taken when it was made (forests, Factories, cities). */
+export interface AskPromise {
+  id: AskId;
+  until: number;
+  n: number;
 }
 
 export interface City {

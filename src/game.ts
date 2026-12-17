@@ -6,6 +6,7 @@ import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch'
 import { Board } from './render/board';
 import { CityView, Puff, UnitView } from './render/pieces';
 import { playTurn } from './rules/ai';
+import { answerAsk, ASK_N, threatens } from './rules/asks';
 import { landOwners } from './rules/borders';
 import { defenderAt, fight, inRange, isFighter, isThrow, oddsOf, winChance, type Fight } from './rules/combat';
 import {
@@ -22,11 +23,11 @@ import {
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
 import { center, neighbors, tileAt, tileDist } from './rules/hex';
-import type { BuildId, City, GameState, Level } from './rules/state';
+import type { AskCtx, AskId, BuildId, City, GameState, Level } from './rules/state';
 import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
 import { isBoat, UNITS, type Unit } from './rules/units';
-import { t, the, yieldText, type StringKey } from './strings';
+import { hasString, t, the, yieldText, type StringKey } from './strings';
 import { css, div, Hud } from './ui/hud';
 import { setSound, sfx, soundOn } from './ui/sound';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
@@ -786,13 +787,13 @@ export class Game {
     else this.refresh();
   }
 
-  /** A rival leader speaks. */
-  private say(owner: number, text: string, items?: { label: string; cls?: string; act: () => void }[]): void {
+  /** A rival leader speaks (`more`: what follows from each answer, under the words). */
+  private say(owner: number, text: string, items?: { label: string; cls?: string; act: () => void }[], more = ''): void {
     const p = this.s!.players[owner];
     this.enqueue(() => this.hud.menu({
       cls: 'speech',
       title: `<b class="dot" style="background:${css(p.color)}"></b>${p.leader}`,
-      html: `<p class="who">${p.people}</p><p class="said">${text}</p>`,
+      html: `<p class="who">${p.people}</p><p class="said">${text}</p>${more}`,
       items: items ?? [{ label: t('msg.ok'), cls: 'primary', act: () => this.menuDone() }],
       back: items ? undefined : () => this.menuDone(),
     }));
@@ -849,14 +850,29 @@ export class Game {
         else this.hud.toast(`${dot(e.owner)}<b>${t('toast.gone', { people: P(e.owner).people })}</b>`, 6);
         return;
       case 'war': {
-        const threatened = stance(s, e.owner!).notes.some((n) => n.key === 'threat');
+        // a war after a threat says why: you looked weak, it wanted your land, or you said no to it
+        const key = e.why === 'weak' ? 'msg.war.2' : e.why === 'land' ? 'msg.war.land' : e.why === 'no' ? 'msg.war.no' : 'msg.war.1';
         sfx('war');
-        this.say(e.owner!, t(threatened ? 'msg.war.2' : 'msg.war.1'));
+        this.say(e.owner!, t(key));
         return;
       }
       case 'threat':
-        this.say(e.owner!, t('msg.threat'));
+        this.say(e.owner!, t(e.why === 'land' ? 'msg.threat.land' : 'msg.threat', { people: the(P(e.owner).people) }));
         return;
+      case 'backDown':
+        this.say(e.owner!, t('msg.backDown'));
+        return;
+      case 'ask': {
+        const r = e.owner!, a = stance(s, r).open;
+        if (!a || a.id !== e.ask) return;
+        this.showAsk(r, a);
+        return;
+      }
+      case 'askDone': {
+        const key = `ask.${e.ask}.${e.kept === undefined ? 'void' : e.kept ? 'kept' : 'broken'}`;
+        if (hasString(key)) this.say(e.owner!, t(key as StringKey, { n: ASK_N[e.ask!] ?? 0 }));
+        return;
+      }
       case 'warn':
         this.say(e.owner!, t('msg.warn'));
         return;
@@ -972,6 +988,31 @@ export class Game {
     else if (e.kind === 'needSize') this.hud.toast(t('toast.needSize', { name: c.name, unit }));
   }
 
+  /** A rival asks you for something: its words, what each answer brings, and two buttons. */
+  private showAsk(r: number, a: AskCtx): void {
+    const s = this.s!, p = s.players[r];
+    const vars = { city: s.cities.find((c) => c.id === a.city)?.name ?? '', tech: a.tech ? t(`tech.${a.tech}` as StringKey) : '', n: a.n ?? 0 };
+    const k = (part: string) => t(`ask.${a.id}.${part}` as StringKey, vars);
+    const angry: AskId[] = ['tribute', 'land', 'return'];
+    const threat = angry.includes(a.id) && threatens(s, r) ? ` ${t('ask.threat')}` : '';
+    const more = `<div class="ask-if"><p class="yes"><b>${t('ask.ifYes')}</b> ${k('ifYes')}</p><p class="no"><b>${t('ask.ifNo')}</b> ${k('ifNo')}${threat}</p></div>`;
+    const answer = (yes: boolean) => {
+      const done = answerAsk(s, r, yes);
+      if (done) {
+        const key = done.threat ? 'ask.toast.threat' : !yes ? 'ask.toast.no' : stance(s, r).promise?.id === done.id ? 'ask.toast.promise' : 'ask.toast.yes';
+        this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${t(key, { leader: p.leader, people: the(p.people) })}`, 6);
+        sfx(yes ? 'peace' : 'click');
+      }
+      this.save();
+      this.sync();
+      this.menuDone();
+    };
+    this.say(r, k('say'), [
+      { label: k('yes'), cls: 'primary', act: () => answer(true) },
+      { label: k('no'), act: () => answer(false) },
+    ], more);
+  }
+
   private gameOver(): void {
     const items = [{ label: t('over.new'), cls: 'primary', act: () => this.start(null) }];
     if (couch?.back) items.push({ label: t('title.back'), cls: '', act: () => this.backToIsland() });
@@ -999,6 +1040,9 @@ export class Game {
         `<p class="stance">${d.war ? t('dip.war') : t('dip.peace')} · ${t('dip.mood', { mood: t(`mood.${moodWord(d.mood)}` as StringKey) })} · ${t('dip.strength', { word: t(word as StringKey) })}</p>` +
         (d.deal ? `<p class="deal">${t('dip.deal')}</p>` : '') +
         (d.pact ? `<p class="deal pact">🌱 ${t('dip.pact')}</p>` : '') +
+        (d.promise && hasString(`dip.promise.${d.promise.id}`)
+          ? `<p class="promise">🤞 ${t('dip.promise', { what: t(`dip.promise.${d.promise.id}` as StringKey), n: Math.max(0, d.promise.until - s.turn) })}</p>` : '') +
+        (d.threat && !d.war ? `<p class="threat">⚠ ${t('dip.threat')}</p>` : '') +
         (notes ? `<p class="sub">${t('dip.remembers')}</p><ul>${notes}</ul>` : '') +
         `<div class="acts">${acts}</div></div>`;
     }).join('');

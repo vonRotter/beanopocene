@@ -5,8 +5,12 @@ import type { GameState, Stance } from './state';
 import { UNITS } from './units';
 
 export function newStance(turn: number): Stance {
-  return { war: false, since: turn, mood: 0, deal: false, notes: [], warned: -99, asked: -99, pact: false };
+  return { war: false, since: turn, mood: 0, deal: false, notes: [], warned: -99, asked: -99, pact: false, ...askFields() };
 }
+
+/** The parts of a stance that came with the rivals' asks (older saves get them in migrate). */
+export const askFields = (): Pick<Stance, 'asks' | 'open' | 'promise' | 'calm' | 'threat'> =>
+  ({ asks: {}, open: null, promise: null, calm: -99, threat: null });
 
 export const stance = (s: GameState, rival: number): Stance => s.players[rival].dip!;
 
@@ -60,12 +64,18 @@ export function declareWar(s: GameState, rival: number, byYou: boolean): void {
   } else remember(s, rival, 'theyWar');
 }
 
+/** Turns after a peace in which a rival makes no new threats. */
+export const PEACE_CALM = 30;
+
 export function makePeace(s: GameState, rival: number): void {
   const d = stance(s, rival);
   if (!d.war) return;
   d.war = false;
   d.since = s.turn;
   d.mood = Math.max(d.mood, -3);
+  // after a peace, no new threats for a while
+  d.threat = null;
+  d.calm = Math.max(d.calm, s.turn + PEACE_CALM);
   remember(s, rival, 'peace');
 }
 

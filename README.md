@@ -39,13 +39,22 @@ What works now:
 - Two rival peoples think for themselves: they explore with a Scout, found cities, research, build, work their
   land, and guard their cities. Lady Lima's League is slow to war and likes trade; Old Fava's Folk spread fast
   and take chances. On Normal they have the same rules as you (no extra work or ideas), and they see only what
-  they have seen.
+  they have seen. Each researches what it likes (Lima books, medicine, and clean power; Fava bronze, steam, and
+  Factories), with a little chance, so no two games go the same way.
+- Asks: now and then a leader asks you for something, each ask once a game and only when it makes sense. Lady
+  Lima asks you to plant a forest, to build no Factory for a while, to share your library, to send food in the
+  dry years, or to teach her an idea. Old Fava asks for work, a race to the Great Pod, a promise to settle away
+  from him, a fighter's idea, a city when he has no land left, or a city of his you took. The card says what yes
+  and what no will bring; a promise shows on the Peoples card and is checked. Lima can turn cold but never goes
+  to war over an ask; saying no to Fava can bring a threat, and a threat a war.
 - Fights: pick a fighter and click an enemy to see the odds in words ("likely win", "risky", "likely loss"),
   click again to attack. A beaten bean runs home in a puff of dust. Slingers throw from two tiles away. Beans
   that never fight (Seeders, Scouts, Gardeners) run home from enemy fighters; an empty city at war is taken.
 - Peoples (P, or the button in the top bar): peace or war, mood, what each rival remembers, trade deals, peace
-  offers. A rival warns you about fighters in its land, and threatens before a war of strength. Meeting a
-  people shows each side where the other's capital is.
+  offers. A rival warns you about fighters in its land. Old Fava threatens before a war, and says why: his army
+  is much stronger than your fighters near his border, he has no land left, or you said no to him. If the reason
+  is gone 20 turns later (you guarded your cities), he backs down. Meeting a people shows each side where the
+  other's capital is.
 - The planet's health (G, or the globe in the top bar): one meter from 100 to 0 that every people moves. Big
   cities, mines, Factories, steam crawlers, and cleared forests lower it; forests, planted forests, Parks, Wind
   and Sun Farms, and Recyclers raise it. The planet card shows who moves it and what helps; each city shows its
