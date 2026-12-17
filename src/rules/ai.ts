@@ -1,7 +1,9 @@
 // The rivals' thinking (docs/design.md, "Diplomacy (simple)"). Each rival, every turn: what it thinks of you (peace,
 // war, offers), what its cities build, and what its units do. Lady Lima's people are builders, slow to war; Old Fava's
 // people spread fast and take chances. The rivals see only what they have seen, and they keep the peace with each
-// other. They have the same rules as you: no extra work, ideas, or units.
+// other. They have the same rules as you, except for the level (newGame's RIVAL_PACE): easy rivals make three
+// quarters of the work and ideas and never start a war (they fight back), hard ones make a quarter more and start
+// with some ideas and work.
 
 import { landOwners } from './borders';
 import type { BuildingKind } from './buildings';
@@ -235,11 +237,13 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
     // A Green Pact holds that back: only real anger breaks it.
     const stronger = !d.pact && s.turn >= 40 && power(s, r) >= 1.5 * power(s, 0);
     const threatened = d.notes.some((n) => n.key === 'threat' && s.turn - n.turn >= 8 && s.turn - n.turn <= 20);
-    if (stronger && !threatened && !d.notes.some((n) => n.key === 'threat' && s.turn - n.turn <= 20) && roll(s) < m.bold) {
+    // easy rivals never start a war (or threaten one): they grumble, but only you can begin one
+    const mayStart = s.level !== 'easy';
+    if (mayStart && stronger && !threatened && !d.notes.some((n) => n.key === 'threat' && s.turn - n.turn <= 20) && roll(s) < m.bold) {
       remember(s, r, 'threat');
       ev.push({ kind: 'threat', city: -1, owner: r });
     }
-    if ((d.mood <= m.warMood || (stronger && threatened)) && s.turn - d.since >= 10) {
+    if (mayStart && (d.mood <= m.warMood || (stronger && threatened)) && s.turn - d.since >= 10) {
       declareWar(s, r, false);
       ev.push({ kind: 'war', city: -1, owner: r });
     } else if (!d.pact && s.turn - d.asked >= 25 && s.turn >= 30 && d.notes.filter((n) => n.key === 'pactNo').length < 2) {

@@ -9,7 +9,7 @@ import { isFighter, sendHome, type Fight } from './combat';
 import { atWar, breakPacts, deals, newStance } from './diplomacy';
 import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn } from './planet';
 import { holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
-import type { BuildId, City, GameState, Player } from './state';
+import type { BuildId, City, GameState, Level, Player } from './state';
 import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
@@ -39,10 +39,18 @@ export const CITY_GAP = 3;
 /** Food each person in a city eats per turn. */
 export const EAT = 2;
 
-export function newGame(seed: number, me: { leader: string; color: number }): GameState {
+/** How fast the rivals make work and ideas, by level (you always make the full amount). */
+export const RIVAL_PACE: Record<Level, number> = { easy: 0.75, normal: 1, hard: 1.25 };
+/** Hard rivals' head start: ideas toward their first research and work in their first city. */
+export const HARD_START = { ideas: 30, work: 15 };
+
+/** A people's pace: the share of its work and ideas it really gets. */
+export const paceOf = (s: GameState, owner: number): number => (s.players[owner]?.human ? 1 : RIVAL_PACE[s.level] ?? 1);
+
+export function newGame(seed: number, me: { leader: string; color: number }, level: Level = 'normal', help = false): GameState {
   const world = generate(seed);
   const s: GameState = {
-    v: 6, over: null, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
+    v: 7, level, help: help ? 0 : -1, over: null, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
   };
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
@@ -62,6 +70,10 @@ export function newGame(seed: number, me: { leader: string; color: number }): Ga
     addUnit(s, k, 'stick', world.starts[k]).fortified = true;
     const out = neighbors(world.starts[k], s.w, s.h).filter((j) => canStand(s, j));
     addUnit(s, k, 'scout', out[0] ?? world.starts[k]);
+    if (level === 'hard') {
+      s.players[k].ideas = HARD_START.ideas;
+      s.cities[s.cities.length - 1].work = HARD_START.work;
+    }
   }
   for (const u of s.units) reveal(s, u.owner, u.at, UNITS[u.kind].sight + 1);
   return s;
@@ -559,7 +571,8 @@ export function endTurn(s: GameState): TurnEvent[] {
   const land = landOwners(s);
   for (const c of [...s.cities]) {
     const { total } = cityWork(s, c, land);
-    ideas.set(c.owner, (ideas.get(c.owner) ?? 0) + total.ideas);
+    const pace = paceOf(s, c.owner);
+    ideas.set(c.owner, (ideas.get(c.owner) ?? 0) + Math.round(total.ideas * pace));
     c.food += total.food - c.size * EAT;
     const need = needFor(s, c);
     if (c.food >= need) {
@@ -574,7 +587,7 @@ export function endTurn(s: GameState): TurnEvent[] {
       }
       c.food = 0;
     }
-    c.work += total.work;
+    c.work += Math.round(total.work * pace);
     if (!c.build) continue;
     const cost = buildCost(c.build);
     if (c.work < cost) continue;
@@ -762,5 +775,11 @@ export function migrate(raw: unknown): GameState | null {
     for (const u of s.units) u.aboard ??= -1;
     (s as { v: number }).v = 6;
   }
-  return s.v === 6 ? s : null;
+  if ((s.v as number) === 6) {
+    // games from before the levels were normal ones, and their players are past the first steps
+    s.level ??= 'normal';
+    s.help ??= -1;
+    (s as { v: number }).v = 7;
+  }
+  return s.v === 7 ? s : null;
 }

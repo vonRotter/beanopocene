@@ -244,3 +244,35 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .acts button.upgrade { display: inline-flex; flex-direction: column; align-items: flex-start; border-color: #9cc7ff; background: #f0f6ff; }
 .acts button.upgrade span { font-size: 12px; color: #6a7a9a; font-weight: 500; }
 .panel .riding { color: #3a6a9a; }
+
+/* new game: the rivals' level and Sprout */
+.menu.levels .body p { text-align: center; margin: 0; }
+.menu.levels .items button.level { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.menu.levels .items button.level span { font-size: 14px; opacity: 0.8; }
+.menu.levels .items button.toggle { font-size: 16px; padding: 8px 14px; background: #f1ece0; }
+.menu.levels .items button.toggle.on { background: #e5f6dc; border-color: #9fd27f; }
+
+/* Sprout, the advisor bean */
+.sprout {
+  position: absolute; right: 18px; bottom: 100px; width: 380px; display: flex; gap: 10px; align-items: flex-start;
+  background: var(--card); border: 3px solid #9fd27f; border-radius: 20px; padding: 12px 14px;
+  box-shadow: 0 6px 0 rgba(43, 36, 64, 0.15); animation: sprout-in 0.35s ease-out;
+}
+.sprout .face { flex: 0 0 58px; animation: sprout-bob 2.4s ease-in-out infinite; }
+.sprout .face svg { width: 58px; height: 66px; display: block; }
+.sprout .said { flex: 1; }
+.sprout .said > b { color: #3f8a3a; font-size: 17px; }
+.sprout p { margin: 4px 0 8px; font-size: 16px; line-height: 1.4; }
+.sprout .row { display: flex; align-items: center; gap: 8px; }
+.sprout .row button { border: 2px solid var(--edge); background: #fff; border-radius: 12px; padding: 5px 12px; font: inherit; font-size: 15px; cursor: pointer; }
+.sprout .row button.ok { background: #7cc95a; border-color: #5aa83c; color: #fff; font-weight: 600; }
+.sprout .row button.skip { color: #8a7d5a; }
+.sprout .row .n { margin-left: auto; font-size: 13px; color: #a59a80; }
+@keyframes sprout-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes sprout-bob { 50% { transform: translateY(-3px) rotate(-3deg); } }
+
+/* what Sprout asks you to press glows */
+.glow { animation: glow 1.3s ease-in-out infinite; position: relative; z-index: 1; }
+@keyframes glow { 50% { box-shadow: 0 0 0 5px rgba(124, 201, 90, 0.85), 0 0 18px 6px rgba(124, 201, 90, 0.55); } }
+.panel .builds.glow { border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { .sprout, .sprout .face, .glow { animation: none; } .glow { outline: 4px solid #7cc95a; } }

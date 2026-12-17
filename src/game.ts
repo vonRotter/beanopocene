@@ -21,14 +21,27 @@ import {
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
 import { center, neighbors, tileAt, tileDist } from './rules/hex';
-import type { BuildId, City, GameState } from './rules/state';
+import type { BuildId, City, GameState, Level } from './rules/state';
 import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
 import { isBoat, UNITS, type Unit } from './rules/units';
 import { t, the, yieldText, type StringKey } from './strings';
-import { css, Hud } from './ui/hud';
+import { css, div, Hud } from './ui/hud';
+import { setSound, sfx, soundOn } from './ui/sound';
+import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
 const SAVE = 'beanopocene.save';
+/** Whether a new game starts with Sprout's help (the last choice, kept per profile). */
+const HELP_PREF = 'beanopocene.help';
+/** Sprout, the advisor bean: a green bean with a leaf on top. */
+const SPROUT_SVG = '<svg viewBox="0 0 64 72" aria-hidden="true">' +
+  '<path d="M33 14 C 30 6 22 3 16 6 C 22 9 26 12 33 14 Z" fill="#5fbf4a" stroke="#2f6a2a" stroke-width="2"/>' +
+  '<path d="M32 15 C 36 7 44 5 50 9 C 44 11 39 14 32 15 Z" fill="#7bd35f" stroke="#2f6a2a" stroke-width="2"/>' +
+  '<ellipse cx="32" cy="43" rx="22" ry="27" fill="#8fd16a" stroke="#2f6a2a" stroke-width="2.5"/>' +
+  '<ellipse cx="25" cy="38" rx="3.4" ry="4.4" fill="#2b2440"/><ellipse cx="39" cy="38" rx="3.4" ry="4.4" fill="#2b2440"/>' +
+  '<circle cx="26.2" cy="36.6" r="1.2" fill="#fff"/><circle cx="40.2" cy="36.6" r="1.2" fill="#fff"/>' +
+  '<path d="M25 49 Q 32 55 39 49" fill="none" stroke="#2b2440" stroke-width="2.5" stroke-linecap="round"/>' +
+  '<ellipse cx="19" cy="47" rx="3.5" ry="2.2" fill="#f49a9a" opacity="0.6"/><ellipse cx="45" cy="47" rx="3.5" ry="2.2" fill="#f49a9a" opacity="0.6"/></svg>';
 const SICK_SKY = new THREE.Color(0xa8a496);
 const SICK_SUN = new THREE.Color(0xffdca8);
 
@@ -77,6 +90,10 @@ export class Game {
   private autoNext = 0;
   /** The drifting world behind the title (not a game). */
   private demo = false;
+  /** Sprout's bubble, and the step it shows (to play the little sound once per step). */
+  private sprout!: HTMLElement;
+  private sproutStep = -2;
+  private newHelp = storeGet(HELP_PREF) !== 'off';
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -97,6 +114,8 @@ export class Game {
     this.sun.shadow.bias = -0.0008;
     this.scene.add(this.sun, this.sun.target);
     this.hud = new Hud(host);
+    this.sprout = div('sprout', this.hud.root);
+    this.sprout.hidden = true;
     this.hud.endBtn.addEventListener('click', () => this.endOrNext());
     this.bindInput();
     addEventListener('resize', () => this.resize());
@@ -114,7 +133,7 @@ export class Game {
     const saved = this.loadSave();
     const items = [];
     if (saved) items.push({ label: t('title.continue', { turn: saved.turn }), cls: 'primary', act: () => this.start(saved) });
-    items.push({ label: t('title.new'), cls: saved ? '' : 'primary', act: () => (saved ? this.confirmNew() : this.start(null)) });
+    items.push({ label: t('title.new'), cls: saved ? '' : 'primary', act: () => (saved ? this.confirmNew() : this.showLevels()) });
     if (couch?.back) items.push({ label: t('title.back'), cls: 'small', act: () => this.backToIsland() });
     this.hud.menu({ cls: 'title', title: t('title.name'), html: `<p class="tag">${t('title.tag')}</p><p class="early">${t('title.early')}</p>`, items });
   }
@@ -122,7 +141,29 @@ export class Game {
   private confirmNew(): void {
     this.hud.menu({
       title: t('title.new'), html: `<p>${t('title.newSure')}</p>`, back: () => this.showTitle(),
-      items: [{ label: t('title.yes'), cls: 'primary', act: () => this.start(null) }, { label: t('title.no'), act: () => this.showTitle() }],
+      items: [{ label: t('title.yes'), cls: 'primary', act: () => this.showLevels() }, { label: t('title.no'), act: () => this.showTitle() }],
+    });
+  }
+
+  /** New game: how strong the rivals are, and whether Sprout helps. */
+  private showLevels(): void {
+    const lv = (l: Level) => ({
+      label: `<b>${t(`level.${l}` as StringKey)}</b><span>${t(`level.${l}Info` as StringKey)}</span>`,
+      cls: `level ${l}${l === 'normal' ? ' primary' : ''}`,
+      act: () => this.start(null, undefined, l, this.newHelp),
+    });
+    this.hud.menu({
+      cls: 'levels', title: t('level.title'), html: `<p>${t('level.ask')}</p>`, back: () => this.showTitle(),
+      items: [
+        lv('easy'), lv('normal'), lv('hard'),
+        { label: t(this.newHelp ? 'level.helpYes' : 'level.helpNo'), cls: `toggle${this.newHelp ? ' on' : ''}`, act: () => {
+          this.newHelp = !this.newHelp;
+          storeSet(HELP_PREF, this.newHelp ? 'on' : 'off');
+          this.showLevels();
+          this.hud.menuRoot.querySelector<HTMLElement>('.toggle')?.focus();
+        } },
+        { label: t('level.back'), cls: 'small', act: () => this.showTitle() },
+      ],
     });
   }
 
@@ -131,10 +172,71 @@ export class Game {
     const items = [
       { label: t('pause.resume'), cls: 'primary', act: () => this.hud.closeMenu() },
       { label: t('pause.controls'), act: () => this.showControls(() => this.pause()) },
+      { label: t(this.s.help >= 0 ? 'pause.helpOn' : 'pause.helpOff'), act: () => { this.toggleHelp(); this.pause(); } },
+      { label: t(soundOn() ? 'pause.soundOn' : 'pause.soundOff'), act: () => { this.toggleSound(); this.pause(); } },
       { label: t('pause.title2'), act: () => { this.save(); this.showTitle(); } },
     ];
     if (couch?.back) items.push({ label: t('pause.back'), act: () => this.backToIsland() });
     this.hud.menu({ title: t('pause.title'), items, back: () => this.hud.closeMenu() });
+  }
+
+  private toggleHelp(): void {
+    const s = this.s!;
+    if (s.help >= 0) s.help = -1;
+    else helpOn(s);
+    this.save();
+    this.refresh();
+  }
+
+  private toggleSound(): void {
+    setSound(!soundOn());
+    this.hud.toast(t(soundOn() ? 'toast.soundOn' : 'toast.soundOff'), 1.6);
+    sfx('click');
+  }
+
+  // ---------------------------------------------------------------- Sprout's help
+
+  /** The player did something Sprout may have asked for. */
+  private helpDo(what: HelpDo): void {
+    if (this.s && !this.demo && helpDid(this.s, what)) {
+      this.save();
+      if (this.s.help < 0) this.hud.toast(`🌱 ${t('sprout.done')}`, 5);
+    }
+  }
+
+  /** Shows Sprout's bubble for the step now (or hides it), and makes the thing to press glow. */
+  private showHelp(): void {
+    const s = this.s;
+    for (const el of this.hud.root.querySelectorAll('.glow')) el.classList.remove('glow');
+    const step = s && !this.demo && s.players[0].alive ? helpNow(s) : null;
+    if (!step) {
+      this.sprout.hidden = true;
+      this.sproutStep = -2;
+      return;
+    }
+    if (this.sproutStep !== s!.help) {
+      this.sproutStep = s!.help;
+      sfx('sprout');
+      const ok = !step.wait || step.ok;
+      this.sprout.innerHTML =
+        `<div class="face">${SPROUT_SVG}</div><div class="said"><b>${t('sprout.name')}</b><p>${t(`help.${step.id}` as StringKey)}</p>` +
+        `<div class="row">${ok ? `<button class="ok">${t('sprout.ok')}</button>` : ''}<button class="skip">${t('sprout.skip')}</button>` +
+        `<span class="n">${s!.help + 1} / ${HELP.length}</span></div></div>`;
+      this.sprout.querySelector('.ok')?.addEventListener('click', () => {
+        helpNext(s!);
+        this.save();
+        if (s!.help < 0) this.hud.toast(`🌱 ${t('sprout.done')}`, 5);
+        this.refresh();
+      });
+      this.sprout.querySelector('.skip')?.addEventListener('click', () => {
+        s!.help = -1;
+        this.save();
+        this.hud.toast(`🌱 ${t('sprout.off')}`, 6);
+        this.refresh();
+      });
+    }
+    this.sprout.hidden = false;
+    if (step.glow) for (const el of this.hud.root.querySelectorAll(step.glow)) el.classList.add('glow');
   }
 
   private showControls(back: () => void): void {
@@ -173,13 +275,14 @@ export class Game {
   }
 
   /** Starts a saved game, or a new one (null). */
-  start(saved: GameState | null, seed = Math.floor(Math.random() * 1e9)): void {
+  start(saved: GameState | null, seed = Math.floor(Math.random() * 1e9), level: Level = 'normal', help = false): void {
     this.hud.closeMenu();
     this.demo = false;
     this.distGoal = 15;
     const prof = couchProfile();
     const color = PLAYER_COLORS[prof?.colorIndex ?? 3] ?? 0x4cc9f0;
-    this.s = saved ?? newGame(seed, { leader: prof?.name || couch?.name || '', color });
+    this.s = saved ?? newGame(seed, { leader: prof?.name || couch?.name || '', color }, level, help);
+    this.sproutStep = -2;
     this.queue.length = 0;
     this.build();
     this.known = new Set(met(this.s));
@@ -191,7 +294,8 @@ export class Game {
     this.lookAt(home, true);
     if (first) this.selectUnit(first, false);
     this.refresh();
-    if (!saved) this.hud.toast(t('controls.body'), 9);
+    // Sprout shows the controls one step at a time; without Sprout, the whole list comes up once
+    if (!saved && this.s.help < 0) this.hud.toast(t('controls.body'), 9);
     if (!this.s.players[0].alive) this.gameOver();
   }
 
@@ -441,6 +545,9 @@ export class Game {
   /** The attacker jumps at the tile; the loser runs off in a puff of dust. */
   private showFight(f: Fight): void {
     const b = this.board!;
+    const mine = f.attacker.owner === 0 ? f.won : f.defender.owner === 0 ? !f.won : null;
+    if (mine !== null) sfx(mine ? 'won' : 'lost');
+    else if (this.vis[f.at]) sfx('hit');
     const av = this.units.get(f.attacker.id);
     if (av && (f.attacker.owner === 0 || this.vis[f.from])) av.lunge(b.top(f.at));
     const lostAt = f.won ? (f.defender.hp <= 0 ? f.at : -1) : f.thrown ? -1 : f.from;
@@ -493,7 +600,10 @@ export class Game {
     const ev: TurnEvent[] = [];
     const steps = walkToGoal(s, u, ev);
     this.pending = null;
-    if (steps.length) this.animate(u, before, steps);
+    if (steps.length) {
+      this.animate(u, before, steps);
+      this.helpDo('move');
+    }
     for (const e of ev) this.event(e);
     this.afterMoves();
     if (u.moves <= 0 || u.goal >= 0) this.autoNext = 0.25 + steps.length * 0.24;
@@ -505,6 +615,7 @@ export class Game {
     if (!v) return;
     const pts = steps.map((i, k) => (k === steps.length - 1 ? this.spot(u) : this.board!.top(i)));
     v.hopTo(pts);
+    if (u.owner === 0) sfx('hop');
   }
 
   /** After units moved: lift clouds, meet peoples, re-place the pieces. */
@@ -534,6 +645,8 @@ export class Game {
     this.sync();
     this.afterMoves();
     this.hud.toast(t('toast.founded', { name: c.name }), 4);
+    sfx('found');
+    this.helpDo('found');
     this.save();
     this.selectCity(c);
   }
@@ -612,8 +725,10 @@ export class Game {
   private doEndTurn(): void {
     const s = this.s!;
     this.pending = null;
+    this.helpDo('end');
     // the rivals act, then the world moves on
     const ev = playTurn(s);
+    sfx('turn');
     // a farm, mine, road, or cleared forest you can see changes the board
     const changes = ['jobDone', 'dry', 'flood', 'storm', 'green'];
     if (ev.some((e) => changes.includes(e.kind) && e.at !== undefined && e.at >= 0 && s.players[0].seen[e.at])) this.rebuildBoard();
@@ -687,6 +802,7 @@ export class Game {
       case 'learned': {
         if (e.owner !== 0 || !e.tech) return;
         const tech = t(`tech.${e.tech}` as StringKey), list = this.opensText(e.tech);
+        sfx('learned');
         this.hud.toast(list ? t('toast.learnedOpens', { tech, list }) : t('toast.learned', { tech }), 6);
         return;
       }
@@ -705,7 +821,10 @@ export class Game {
       case 'captured': {
         const c = s.cities.find((x) => x.id === e.city);
         if (!c) return;
-        if (e.owner === 0) this.hud.toast(`${dot(e.other)}<b>${t('toast.captured', { name: c.name })}</b>`, 5);
+        if (e.owner === 0) {
+          this.hud.toast(`${dot(e.other)}<b>${t('toast.captured', { name: c.name })}</b>`, 5);
+          sfx('won');
+        }
         else if (e.other === 0) this.hud.toast(`${dot(e.owner)}<b>${t('toast.lostCity', { people: P(e.owner).people, name: c.name })}</b>`, 6);
         return;
       }
@@ -726,6 +845,7 @@ export class Game {
         return;
       case 'war': {
         const threatened = stance(s, e.owner!).notes.some((n) => n.key === 'threat');
+        sfx('war');
         this.say(e.owner!, t(threatened ? 'msg.war.2' : 'msg.war.1'));
         return;
       }
@@ -747,6 +867,7 @@ export class Game {
         const c = s.cities.find((x) => x.id === e.city), wonder = t(`wonder.${e.wonder}` as StringKey);
         if (!c) return;
         if (e.owner === 0) {
+          sfx('wonder');
           this.hud.toast(`🏛 <b>${t('toast.wonderMine', { name: c.name, wonder: the(wonder) })}</b>`, 7);
           const v = this.cities.get(c.id);
           if (v) for (let k = 0; k < 3; k++) this.puff(v.group.position.clone().add(new THREE.Vector3((k - 1) * 0.3, 0.2, 0)));
@@ -764,7 +885,10 @@ export class Game {
         if (e.owner !== 0 && e.wonder === 'garden') this.say(e.owner!, t('msg.gardenStarted', { people: the(P(e.owner).people) }));
         return;
       case 'victory':
-        this.enqueue(() => this.showVictory());
+        this.enqueue(() => {
+          if (s.over?.player === 0) sfx('victory');
+          this.showVictory();
+        });
         return;
       case 'pactBroken':
         this.hud.toast(`<b>${t('toast.pactBroken')}</b>`, 6);
@@ -798,7 +922,7 @@ export class Game {
       case 'peaceOffer': {
         const r = e.owner!;
         this.say(r, t('msg.peaceOffer'), [
-          { label: t('msg.peaceYes'), cls: 'primary', act: () => { makePeace(s, r); this.save(); this.sync(); this.menuDone(); } },
+          { label: t('msg.peaceYes'), cls: 'primary', act: () => { makePeace(s, r); sfx('peace'); this.save(); this.sync(); this.menuDone(); } },
           { label: t('msg.peaceNo'), act: () => { remember(s, r, 'refused'); addMood(s, r, -1); this.save(); this.menuDone(); } },
         ]);
         return;
@@ -810,7 +934,8 @@ export class Game {
     const building = e.building ? t(`bld.${e.building}` as StringKey) : '';
     if (e.kind === 'grew') this.hud.toast(t('toast.grew', { name: c.name, size: c.size }));
     else if (e.kind === 'starved') this.hud.toast(t('toast.starved', { name: c.name }));
-    else if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
+    if (e.kind === 'built') sfx('built');
+    if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
     else if (e.kind === 'built') this.hud.toast(t('toast.built', { name: c.name, unit }));
     else if (e.kind === 'needSize') this.hud.toast(t('toast.needSize', { name: c.name, unit }));
   }
@@ -877,6 +1002,8 @@ export class Game {
 
   private setBuild(c: City, id: BuildId): void {
     c.build = id;
+    sfx('click');
+    this.helpDo('build');
     this.sync();
     this.refresh();
     this.save();
@@ -1044,6 +1171,8 @@ export class Game {
     this.hud.menuRoot.querySelectorAll<HTMLButtonElement>('[data-tech]').forEach((el) =>
       el.addEventListener('click', () => {
         if (setResearch(s, 0, el.dataset.tech as TechId)) {
+          sfx('click');
+          this.helpDo('research');
           this.save();
           back();
         }
@@ -1081,6 +1210,11 @@ export class Game {
 
   /** Redraws the top bar, the panel, the markers, and the end-turn button. */
   private refresh(clearPath = true): void {
+    this.refreshView(clearPath);
+    this.showHelp();
+  }
+
+  private refreshView(clearPath: boolean): void {
     const s = this.s, b = this.board;
     if (!s || !b) return;
     if (this.demo) {
@@ -1367,6 +1501,7 @@ export class Game {
       else if (e.key === 'p' || e.key === 'P') this.showPeoples();
       else if (e.key === 'g' || e.key === 'G') this.showPlanet();
       else if (e.key === 'v' || e.key === 'V') this.showWinning();
+      else if (e.key === 'm' || e.key === 'M') this.toggleSound();
     });
     addEventListener('keyup', (e) => this.held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
     addEventListener('blur', () => this.held.clear());

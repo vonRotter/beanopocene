@@ -9,6 +9,9 @@ import type { Victory, WonderKind } from './wonders';
 /** What a city can build: a unit or a building. */
 export type BuildId = UnitKind | BuildingKind | WonderKind;
 
+/** How hard the rivals are (docs/design.md, "Help for new players"). */
+export type Level = 'easy' | 'normal' | 'hard';
+
 export interface Player {
   id: number;
   /** The people's name ("The Bean Folk"). */
@@ -73,7 +76,11 @@ export interface City {
 }
 
 export interface GameState {
-  v: 6;
+  v: 7;
+  /** The rivals' level: easy rivals are slower and never start a war; hard rivals get a head start and go faster. */
+  level: Level;
+  /** Sprout's step-by-step help: the step shown now, or -1 when it is done or skipped (src/help.ts). */
+  help: number;
   /** The planet's health, 100 (fresh) to 0 (see planet.ts). */
   health: number;
   /** The last health stage announced (0 to 3). */
