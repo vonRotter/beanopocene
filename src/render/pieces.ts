@@ -266,6 +266,17 @@ const HALL = () => geo('hall', () => new THREE.SphereGeometry(0.22, 18, 12, 0, M
 const PLAZA = () => geo('plaza', () => new THREE.CylinderGeometry(0.62, 0.66, 0.06, 6).rotateY(Math.PI / 6));
 const POLE = () => geo('pole', () => new THREE.CylinderGeometry(0.012, 0.012, 0.5, 5).translate(0, 0.25, 0));
 const FLAG = () => geo('flag', () => new THREE.PlaneGeometry(0.2, 0.12).translate(0.1, 0, 0));
+/** A sun panel lying on the front face of a house's roof (Sun Roofs). */
+const SUN_PANEL = () => geo('sunPanel', () => new THREE.BoxGeometry(0.1, 0.008, 0.07).rotateX(0.89).translate(0, 0.25, 0.066));
+
+/** What a city shows besides its buildings and wonders: its people's planet projects, a retired Factory, and whether
+ * a World Garden here is in bloom (the planet is well) or still waits in bud. */
+export interface CityLook {
+  roofs?: boolean;
+  catchers?: boolean;
+  retired?: boolean;
+  bloom?: boolean;
+}
 
 /** House spots that a city's big buildings take over (the index into SPOTS). */
 const PROP_SPOTS: [string, number][] = [
@@ -287,6 +298,7 @@ export class CityView {
   private blades: THREE.Group | null = null;
   private gear: THREE.Group | null = null;
   private bldKey = '';
+  private roofs = false;
 
   constructor(readonly id: number, private readonly color: number, capital: boolean) {
     const plaza = mesh(PLAZA(), toon(0xd8cbb0), 0, 0.03, 0);
@@ -310,7 +322,7 @@ export class CityView {
   setSize(size: number): void {
     const free = SPOTS.filter((_, k) => !PROP_SPOTS.some(([b, j]) => j === k && this.bldKey.split(',').includes(b)));
     const n = Math.min(free.length, 1 + size);
-    const key = n * 100 + free.length;
+    const key = n * 100 + free.length + (this.roofs ? 10000 : 0);
     if (key === this.shown) return;
     this.shown = key;
     this.houses.clear();
@@ -321,38 +333,56 @@ export class CityView {
       g.position.set(x, 0.06, z);
       g.rotation.y = Math.atan2(x, z) + (k % 2 ? 0.2 : -0.2);
       g.add(mesh(HOUSE(), wall), mesh(ROOF(), roof), mesh(DOOR(), door, 0, 0, 0.101));
+      if (this.roofs) g.add(mesh(SUN_PANEL(), toon(0x2f4f8f, { emissive: 0x0a1630 })));
       this.houses.add(g);
     }
   }
 
   /** Buildings you can see from afar: a smoking Factory, a turning wind wheel with a sun panel, Park trees, and a
    * Recycler. */
-  setBlds(blds: readonly string[], size: number, wonders: readonly string[] = []): void {
-    const key = PROP_SPOTS.map(([b]) => b).filter((b) => blds.includes(b) || wonders.includes(b)).join(',') + (wonders.includes('garden') ? ',garden' : '');
+  setBlds(blds: readonly string[], size: number, wonders: readonly string[] = [], look: CityLook = {}): void {
+    // a retired Factory still stands (quiet), so it keeps its spot
+    const has = (b: string) => blds.includes(b) || wonders.includes(b) || (b === 'factory' && !!look.retired);
+    const key = PROP_SPOTS.map(([b]) => b).filter(has).join(',') + (wonders.includes('garden') ? (look.bloom ? ',garden' : ',buds') : '') +
+      (look.roofs ? ',roofs' : '') + (look.catchers ? ',catchers' : '') + (look.retired ? ',retired' : '');
     if (key === this.bldKey) return;
     this.bldKey = key;
+    this.roofs = !!look.roofs;
     this.setSize(size);
     this.props.clear();
     this.smoke.length = 0;
     this.blades = null;
     this.gear = null;
-    if (blds.includes('factory')) {
+    if (blds.includes('factory') || look.retired) {
+      const quiet = !blds.includes('factory');
       const f = new THREE.Group();
       f.position.set(-0.36, 0.06, -0.24);
       f.rotation.y = 0.5;
-      f.add(mesh(geo('factory', () => new THREE.BoxGeometry(0.28, 0.17, 0.2).translate(0, 0.085, 0)), toon(0x8a7f78)));
+      f.add(mesh(geo('factory', () => new THREE.BoxGeometry(0.28, 0.17, 0.2).translate(0, 0.085, 0)), toon(quiet ? 0xa39b92 : 0x8a7f78)));
       // a saw-tooth roof
       for (let k = 0; k < 3; k++) {
         const tooth = mesh(geo('tooth', () => new THREE.CylinderGeometry(0.05, 0.05, 0.2, 3).rotateX(Math.PI / 2).translate(0, 0.19, 0)), toon(0x5e5650), -0.09 + k * 0.09, 0, 0);
         f.add(tooth);
       }
       f.add(mesh(geo('chimney', () => new THREE.CylinderGeometry(0.035, 0.045, 0.46, 8).translate(0, 0.23, 0)), toon(0x9b5a45), 0.07, 0, -0.03));
-      const mat = new THREE.MeshToonMaterial({ color: 0x8d8a86, gradientMap: toonRamp(), transparent: true, opacity: 0.8, depthWrite: false });
-      for (let k = 0; k < 4; k++) {
-        const m = new THREE.Mesh(geo('smoke', () => new THREE.IcosahedronGeometry(0.05, 0)), mat.clone());
-        m.position.set(0.07, 0.48, -0.03);
-        f.add(m);
-        this.smoke.push(m);
+      if (quiet) {
+        // retired: ivy climbs the cold chimney, and a little tree grows from its top
+        for (const [y, r] of [[0.1, 0.05], [0.22, 0.042], [0.34, 0.036]]) {
+          const ivy = mesh(geo('ivy', () => new THREE.IcosahedronGeometry(1, 0)), toon(0x4fae4a), 0.07 + r * 0.5, y, -0.03 + r * 0.4);
+          ivy.scale.setScalar(r);
+          f.add(ivy);
+        }
+        f.add(mesh(geo('ivyTop', () => new THREE.SphereGeometry(0.05, 8, 6)), toon(0x3fae55), 0.07, 0.5, -0.03));
+      } else {
+        // Smoke Catchers: a white filter on the chimney top, and less, paler smoke
+        if (look.catchers) f.add(mesh(geo('catcher', () => new THREE.CylinderGeometry(0.05, 0.05, 0.05, 10).translate(0, 0.45, 0)), toon(0xeef6f8), 0.07, 0, -0.03));
+        const mat = new THREE.MeshToonMaterial({ color: look.catchers ? 0xd9dcda : 0x8d8a86, gradientMap: toonRamp(), transparent: true, opacity: 0.8, depthWrite: false });
+        for (let k = 0; k < (look.catchers ? 2 : 4); k++) {
+          const m = new THREE.Mesh(geo('smoke', () => new THREE.IcosahedronGeometry(0.05, 0)), mat.clone());
+          m.position.set(0.07, 0.48, -0.03);
+          f.add(m);
+          this.smoke.push(m);
+        }
       }
       this.props.add(f);
     }
@@ -387,7 +417,7 @@ export class CityView {
       }
       this.props.add(g);
     }
-    this.addWonders(wonders);
+    this.addWonders(wonders, look.bloom !== false);
     if (blds.includes('recycler')) {
       const r = new THREE.Group();
       r.position.set(0.48, 0.06, 0.02);
@@ -398,7 +428,7 @@ export class CityView {
   }
 
   /** The wonders: each one big and different, so a city with one stands out on the board. */
-  private addWonders(wonders: readonly string[]): void {
+  private addWonders(wonders: readonly string[], bloom: boolean): void {
     const at = (x: number, z: number) => {
       const g = new THREE.Group();
       g.position.set(x, 0.06, z);
@@ -454,11 +484,11 @@ export class CityView {
       g.add(mesh(geo('vaultSprout', () => new THREE.ConeGeometry(0.03, 0.08, 6).translate(0, 0.18, 0)), toon(0x3fae55)));
     }
     if (wonders.includes('garden')) {
-      // flowers all around the edge of the plaza
-      const colors = [0xff7eb6, 0xffd23f, 0xb48cff, 0xff8c42, 0x7ad3ff];
+      // flowers all around the edge of the plaza; while the planet is not well enough, closed green buds
+      const colors = bloom ? [0xff7eb6, 0xffd23f, 0xb48cff, 0xff8c42, 0x7ad3ff] : [0x7cc95a, 0x6fbf5a];
       for (let k = 0; k < 18; k++) {
         const a = (k / 18) * Math.PI * 2 + 0.1;
-        const f = mesh(geo('gFlower', () => new THREE.SphereGeometry(0.035, 7, 5)), toon(colors[k % colors.length]), Math.cos(a) * 0.6, 0.1, Math.sin(a) * 0.6);
+        const f = mesh(geo(bloom ? 'gFlower' : 'gBud', () => new THREE.SphereGeometry(bloom ? 0.035 : 0.022, 7, 5)), toon(colors[k % colors.length]), Math.cos(a) * 0.6, bloom ? 0.1 : 0.085, Math.sin(a) * 0.6);
         this.props.add(f);
         this.props.add(mesh(geo('gStem', () => new THREE.CylinderGeometry(0.006, 0.006, 0.06, 4).translate(0, 0.03, 0)), toon(0x3fae55), Math.cos(a) * 0.6, 0.04, Math.sin(a) * 0.6));
       }

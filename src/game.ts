@@ -13,10 +13,11 @@ import {
   power, remember, stance,
 } from './rules/diplomacy';
 import { cityFootprint, footprint } from './rules/planet';
-import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, scoreOf, wonderCity, WONDER_KINDS, type WonderKind } from './rules/wonders';
+import { changedLand, hasProject, isProject, PROJECT_KINDS, SUNROOF_HEAL, type ProjectKind } from './rules/projects';
+import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, PROJECT_POINTS, scoreOf, wonderCity, WONDER_KINDS, type WonderKind } from './rules/wonders';
 import type { BuildingKind } from './rules/buildings';
 import {
-  buildCost, passengers, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
+  buildCost, droneTiles, gardenWaiting, passengers, retireFactory, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
@@ -402,7 +403,9 @@ export class Game {
         }
       }
       v.setSize(c.size);
-      v.setBlds(c.blds, c.size, c.wonders);
+      v.setBlds(c.blds, c.size, c.wonders, {
+        roofs: hasProject(s, c.owner, 'sunroofs'), catchers: hasProject(s, c.owner, 'smokecatch'), retired: c.retired, bloom: s.health >= CARE_HEALTH,
+      });
       v.group.visible = !!seen[c.at];
       const tag = this.cityTags.get(c.id)!;
       const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
@@ -731,7 +734,8 @@ export class Game {
     sfx('turn');
     // a farm, mine, road, or cleared forest you can see changes the board
     const changes = ['jobDone', 'dry', 'flood', 'storm', 'green'];
-    if (ev.some((e) => changes.includes(e.kind) && e.at !== undefined && e.at >= 0 && s.players[0].seen[e.at])) this.rebuildBoard();
+    const seenNow = (i: number) => i >= 0 && !!s.players[0].seen[i];
+    if (ev.some((e) => (changes.includes(e.kind) && e.at !== undefined && seenNow(e.at)) || e.tiles?.some(seenNow))) this.rebuildBoard();
     this.sync();
     for (const e of ev) this.event(e);
     // units with somewhere to go walk on
@@ -807,7 +811,8 @@ export class Game {
         return;
       }
       case 'jobDone': {
-        if (e.owner !== 0 || !e.job) return;
+        // a Gardener that keeps working goes on by itself: the board shows its work, no message
+        if (e.owner !== 0 || !e.job || e.auto) return;
         const c = s.cities.find((x) => x.id === e.city);
         this.hud.toast(c && e.job === 'clear' ? t('jobDone.chop', { name: c.name, n: 10 }) : t(`jobDone.${e.job}` as StringKey));
         return;
@@ -893,6 +898,26 @@ export class Game {
       case 'pactBroken':
         this.hud.toast(`<b>${t('toast.pactBroken')}</b>`, 6);
         return;
+      case 'gardenWaits': {
+        const h = Math.round(s.health);
+        if (e.owner === 0) {
+          this.enqueue(() => this.hud.menu({
+            cls: 'planet-msg garden-msg', title: `🌷 ${t('wonder.garden')}`,
+            html: `<p>${t('garden.waits', { h, who: t('garden.waitsYou') })}</p><p>${t('garden.waitsHow')}</p><p class="small">${this.paceText()}</p>`,
+            items: [
+              { label: t('msg.ok'), cls: 'primary', act: () => this.menuDone() },
+              { label: t('planet.title'), act: () => { this.hud.closeMenu(); this.showPlanet(); } },
+            ],
+            back: () => this.menuDone(),
+          }));
+        } else if (this.known.has(e.owner!)) this.say(e.owner!, t('garden.waitsTheirs', { people: the(P(e.owner).people), h }));
+        return;
+      }
+      case 'retired': {
+        const c = s.cities.find((x) => x.id === e.city);
+        if (c && e.owner !== 0 && s.players[0].seen[c.at]) this.hud.toast(`${dot(e.owner)}🏭 ${t('toast.retiredTheirs', { people: P(e.owner).people, name: c.name })}`, 4);
+        return;
+      }
       case 'stage': {
         const st = e.other ?? s.stage;
         const key = (st > this.stageShown ? `stage.down.${st}` : `stage.up.${st}`) as StringKey;
@@ -929,13 +954,20 @@ export class Game {
       }
     }
     const c = s.cities.find((x) => x.id === e.city);
+    if (c && c.owner !== 0 && e.kind === 'built' && e.project && this.known.has(c.owner)) {
+      this.hud.toast(`${dot(c.owner)}🌍 ${t('toast.projectTheirs', { people: P(c.owner).people, project: t(`proj.${e.project}` as StringKey) })}`, 4);
+    }
     if (!c || c.owner !== 0) return;
     const unit = e.unit ? t(`unit.${e.unit}` as StringKey) : '';
     const building = e.building ? t(`bld.${e.building}` as StringKey) : '';
     if (e.kind === 'grew') this.hud.toast(t('toast.grew', { name: c.name, size: c.size }));
     else if (e.kind === 'starved') this.hud.toast(t('toast.starved', { name: c.name }));
     if (e.kind === 'built') sfx('built');
-    if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
+    if (e.kind === 'built' && e.project) {
+      const n = e.n ?? 0, k = e.project;
+      const done = (k === 'riverclean' || k === 'seeddrones') && !n ? t(`projDone.${k}0` as StringKey) : t(`projDone.${k}` as StringKey, { n });
+      this.hud.toast(`🌍 <b>${t('toast.projectMine', { name: c.name, project: t(`proj.${k}` as StringKey) })}</b> ${done}`, 7);
+    } else if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
     else if (e.kind === 'built') this.hud.toast(t('toast.built', { name: c.name, unit }));
     else if (e.kind === 'needSize') this.hud.toast(t('toast.needSize', { name: c.name, unit }));
   }
@@ -1022,6 +1054,60 @@ export class Game {
     this.nextUnit();
   }
 
+  /** A Gardener keeps working by itself, or waits for orders (K). */
+  private toggleKeep(): void {
+    const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
+    if (!u || u.kind !== 'gardener') return;
+    u.keep = !u.keep;
+    sfx('click');
+    this.hud.toast(t(u.keep ? 'toast.keepOn' : 'toast.keepOff'), 3);
+    this.save();
+    this.refresh();
+  }
+
+  /** Retiring a Factory is for good: say what it costs and what it gives first. */
+  private askRetire(c: City): void {
+    const s = this.s!;
+    if (!c.blds.includes('factory')) return;
+    const from = cityWork(s, c).total.work, smoke = cityFootprint(s, c).harm;
+    const without = { ...c, blds: c.blds.filter((b) => b !== 'factory') };
+    const to = cityWork(s, without).total.work, n = this.per10(smoke - cityFootprint(s, without).harm);
+    this.hud.menu({
+      cls: 'retire-msg', title: `🏭 ${t('retire.title', { name: c.name })}`,
+      html: `<p>${t('retire.body', { name: c.name, after: to, before: from, n })}</p>`,
+      items: [
+        { label: t('retire.yes'), cls: 'primary', act: () => {
+          retireFactory(c);
+          sfx('built');
+          this.hud.toast(`🏭 ${t('toast.retired', { name: c.name })}`, 4);
+          this.save();
+          this.sync();
+          this.menuDone();
+        } },
+        { label: t('retire.no'), act: () => this.menuDone() },
+      ],
+      back: () => this.menuDone(),
+    });
+  }
+
+  /** What a planet project would do from this city now, in a few words. */
+  private projectNow(k: ProjectKind, c: City): string {
+    const s = this.s!;
+    const mine = s.cities.filter((x) => x.owner === c.owner);
+    const n = k === 'riverclean' ? changedLand(s, c.owner).length : k === 'seeddrones' ? droneTiles(s, c).length
+      : k === 'sunroofs' ? this.per10(mine.length * SUNROOF_HEAL) : mine.filter((x) => x.blds.includes('factory')).length;
+    return t(`projNow.${k}` as StringKey, { n });
+  }
+
+  /** How many turns the planet needs to reach 75 at the pace now. */
+  private paceText(): string {
+    const s = this.s!, f = footprint(s).total, left = CARE_HEALTH - s.health;
+    if (left <= 0) return '';
+    if (f <= 0.005) return t('garden.paceNo');
+    const n = Math.ceil(left / f);
+    return n <= 1 ? t('garden.pace1') : t('garden.pace', { n });
+  }
+
   private stopJob(): void {
     const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
     if (!u?.job) return;
@@ -1049,7 +1135,7 @@ export class Game {
       // counts in the columns (the points per thing are written above the table), points at the end
       const sc = scoreOf(s, p.id);
       return `<tr><td><b class="dot" style="background:${css(p.color)}"></b>${p.id === 0 ? t('win.you') : p.people}</td>` +
-        `<td>${sc.cities / 2}</td><td>${sc.people}</td><td>${sc.techs / 2}</td><td>${sc.wonders / 10}</td><td>${Math.round(s.health)}</td><td><b>${sc.total}</b></td></tr>`;
+        `<td>${sc.cities / 2}</td><td>${sc.people}</td><td>${sc.techs / 2}</td><td>${sc.wonders / 10}</td><td>${Math.round(s.health)}</td><td>${sc.projects / PROJECT_POINTS}</td><td><b>${sc.total}</b></td></tr>`;
     }).join('');
     const wonders = WONDER_KINDS.map((w: WonderKind) => {
       const c = wonderCity(s, w);
@@ -1057,7 +1143,8 @@ export class Game {
       return `<li title="${t(`wonderInfo.${w}` as StringKey)}"><span>🏛 ${t(`wonder.${w}` as StringKey)}</span><span>${who}</span></li>`;
     }).join('');
     const turns = s.turn <= LAST_TURN ? t('win.turns', { turn: s.turn, last: LAST_TURN, left: LAST_TURN - s.turn + 1 }) : t('win.turnsOver', { turn: s.turn });
-    const gardenText = garden ? (garden.owner === 0 ? t('win.yes') : s.players[garden.owner].people) : t('win.nobody');
+    const gardenWho = garden ? (garden.owner === 0 ? t('win.yes') : s.players[garden.owner].people) : t('win.nobody');
+    const gardenText = garden && gardenWaiting(s) ? t('win.gardenWaits', { who: gardenWho }) : gardenWho;
     this.hud.menu({
       cls: 'winning', title: `🏆 ${t('win.title')}`,
       html:
@@ -1066,7 +1153,7 @@ export class Game {
           h: Math.round(s.health) + (s.health >= CARE_HEALTH ? ' ✓' : ''), tech: yes(me.known.includes('living')), garden: gardenText })}</p></div>` +
         `<div class="way"><h3>⚔️ ${t('win.conquest')}</h3><p>${t('win.conquestHow')}</p><p class="now">${t('win.conquestNow', caps)}</p></div>` +
         `<div class="way"><h3>⭐ ${t('win.score')}</h3><p>${t('win.scoreHow', { last: LAST_TURN })}</p><p class="small">${t('win.scorePoints')}</p>` +
-        `<table class="scores"><tr><th></th>${['cities', 'people', 'techs', 'wonders', 'planet'].map((k) => `<th>${t(`win.col.${k}` as StringKey)}</th>`).join('')}<th>${t('win.scores')}</th></tr>${rows}</table></div>` +
+        `<table class="scores"><tr><th></th>${['cities', 'people', 'techs', 'wonders', 'planet', 'projects'].map((k) => `<th>${t(`win.col.${k}` as StringKey)}</th>`).join('')}<th>${t('win.scores')}</th></tr>${rows}</table></div>` +
         `<p class="sub">${t('win.wonders')}</p><ul class="wonders">${wonders}</ul>`,
       items: [{ label: t('win.close'), act: () => this.menuDone() }], back: () => this.menuDone(),
     });
@@ -1104,7 +1191,9 @@ export class Game {
   private planetChip(): string {
     const s = this.s!, h = Math.round(s.health), f = footprint(s).total;
     const arrow = f > 0.02 && h < 100 ? '▲' : f < -0.02 ? '▼' : '';
-    return `<button class="planet-btn stage${s.stage}" title="G">🌍 ${t('top.planet', { h })}${arrow ? ` <i>${arrow}</i>` : ''}</button>`;
+    // while a World Garden waits, the goal shows next to the health
+    const goal = gardenWaiting(s) ? ` <b class="goal" title="${t('garden.chip')}">🌷 ${CARE_HEALTH}</b>` : '';
+    return `<button class="planet-btn stage${s.stage}" title="G">🌍 ${t('top.planet', { h })}${arrow ? ` <i>${arrow}</i>` : ''}${goal}</button>`;
   }
 
   private cityPlanetHtml(c: City): string {
@@ -1126,14 +1215,26 @@ export class Game {
           `<span class="fp-bar ${net < 0 ? 'harm' : 'heal'}"><i style="width:${w}%"></i></span><span class="n">${this.per10(net)}</span></div>`;
       }).join('');
     const forests = `<div class="fp-row"><span class="who">🌳 ${t('planet.forests')}</span><span class="fp-bar heal"><i style="width:${Math.min(100, fp.forests * 250)}%"></i></span><span class="n">${this.per10(fp.forests)}</span></div>`;
-    const tips = ['forest', 'green', 'factory', 'big', 'pact'].map((k) => `<li>${t(`planet.tip.${k}` as StringKey)}</li>`).join('');
+    const tips = ['forest', 'green', 'projects', 'factory', 'retire', 'big', 'pact'].map((k) => `<li>${t(`planet.tip.${k}` as StringKey)}</li>`).join('');
+    // your planet projects: done, open, being built, or the idea they need
+    const me = s.players[0];
+    const projects = PROJECT_KINDS.map((k) => {
+      const tech = TECH_IDS.find((id) => TECHS[id].projects?.includes(k))!;
+      const at = s.cities.find((c) => c.owner === 0 && c.build === k);
+      const state = hasProject(s, 0, k) ? `<b class="yes">✓ ${t('planet.projDone')}</b>` : at ? t('planet.projBuilding', { name: at.name })
+        : me.known.includes(tech) ? t('planet.projCan') : t('planet.projNeeds', { tech: t(`tech.${tech}` as StringKey) });
+      return `<li title="${t(`projInfo.${k}` as StringKey)}"><span>🌍 ${t(`proj.${k}` as StringKey)}</span><span>${state}</span></li>`;
+    }).join('');
+    const garden = gardenWaiting(s);
+    const waits = garden ? `<p class="garden-wait">🌷 ${t('garden.waits', { h, who: garden.owner === 0 ? t('garden.waitsYou') : the(s.players[garden.owner].people) })} ${this.paceText()}</p>` : '';
     this.hud.menu({
       cls: 'planet', title: `🌍 ${t('planet.title')}`,
       html:
-        `<div class="health stage${s.stage}"><div class="bar"><i style="width:${h}%"></i><u style="left:70%"></u><u style="left:50%"></u><u style="left:30%"></u></div>` +
+        `<div class="health stage${s.stage}"><div class="bar"><i style="width:${h}%"></i><u style="left:70%"></u><u style="left:50%"></u><u style="left:30%"></u>${garden ? `<u class="goal" style="left:${CARE_HEALTH}%"></u>` : ''}</div>` +
         `<p class="status">${t('planet.health', { h })} · ${t('planet.trend', { n: this.per10(fp.total) })}</p></div>` +
-        `<p>${t(`planet.stage.${s.stage}` as StringKey)}</p>` +
+        `<p>${t(`planet.stage.${s.stage}` as StringKey)}</p>` + waits +
         `<p class="sub">${t('planet.who')}</p>${rows}${forests}` +
+        `<p class="sub">${t('planet.projects')}</p><ul class="projects">${projects}</ul>` +
         `<p class="sub">${t('planet.helps')}</p><ul class="tips">${tips}</ul>` +
         `<p class="small">${t('planet.never')}</p>`,
       items: [{ label: t('planet.close'), act: () => this.menuDone() }], back: () => this.menuDone(),
@@ -1187,7 +1288,7 @@ export class Game {
   }
 
   private buildName(id: BuildId): string {
-    return isUnit(id) ? t(`unit.${id}` as StringKey) : isWonder(id) ? t(`wonder.${id}` as StringKey) : t(`bld.${id}` as StringKey);
+    return isUnit(id) ? t(`unit.${id}` as StringKey) : isWonder(id) ? t(`wonder.${id}` as StringKey) : isProject(id) ? t(`proj.${id}` as StringKey) : t(`bld.${id}` as StringKey);
   }
 
   /** Moves left, in thirds when roads made them fractional (2⅔). */
@@ -1205,6 +1306,7 @@ export class Game {
       ...(d.buildings ?? []).map((k) => t(`bld.${k}` as StringKey)),
       ...(d.jobs ?? []).map((k) => t(`job.${k}` as StringKey)),
       ...(d.wonders ?? []).map((k) => t(`wonder.${k}` as StringKey)),
+      ...(d.projects ?? []).map((k) => t(`proj.${k}` as StringKey)),
     ].join(', ');
   }
 
@@ -1281,6 +1383,9 @@ export class Game {
         acts.push(`<button data-act="fortify">${u.fortified ? t('act.wake') : t('act.fortify')}</button>`);
         acts.push(`<button data-act="wait">${t('act.wait')}</button>`);
       }
+      if (u.kind === 'gardener') {
+        acts.push(`<button data-act="keep" class="keep${u.keep ? ' on' : ''}" title="${t(u.keep ? 'keepInfo.on' : 'keepInfo.off')}">${t(u.keep ? 'act.keepOn' : 'act.keepOff')}</button>`);
+      }
       let jobs = '';
       if (u.kind === 'gardener' && !u.job) {
         const list = (Object.keys(JOB_TURNS) as Job[]).map((j) => {
@@ -1308,6 +1413,7 @@ export class Game {
         const path = findPath(s, u, u.goal);
         if (path) status += ` · ${t('unit.going', { turns: pathTurns(s, u, path).at(-1)! })}`;
       }
+      if (u.kind === 'gardener' && u.keep) status += ` · ${t('unit.keeps')}`;
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${t(`unit.${u.kind}` as StringKey)}</h2>` +
         `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: UNITS[u.kind].attack, d: UNITS[u.kind].defense })}</span>` : ''}</p><p class="status">${status}</p>` +
@@ -1319,6 +1425,7 @@ export class Game {
       p.querySelector('[data-act="upgrade"]')?.addEventListener('click', () => this.doUpgrade());
       p.querySelector('[data-act="stop"]')?.addEventListener('click', () => this.stopWalking());
       p.querySelector('[data-act="stopwork"]')?.addEventListener('click', () => this.stopJob());
+      p.querySelector('[data-act="keep"]')?.addEventListener('click', () => this.toggleKeep());
       p.querySelectorAll<HTMLButtonElement>('[data-job]').forEach((el) => el.addEventListener('click', () => this.doJob(el.dataset.job as Job)));
     } else if (this.sel.kind === 'city') {
       const c = s.cities.find((x) => x.id === (this.sel as { id: number }).id);
@@ -1332,13 +1439,15 @@ export class Game {
       const btn = (id: BuildId): string => {
         const small = isUnit(id) && c.size < UNITS[id].minSize ? ` · ${t('city.needSize', { n: UNITS[id].minSize })}` : '';
         const breaks = id === 'factory' && hasPact(s);
-        const info = isUnit(id) ? t(`unitInfo.${id}` as StringKey) : isWonder(id) ? t(`wonderInfo.${id}` as StringKey) : t(`bldInfo.${id}` as StringKey);
+        const info = isUnit(id) ? t(`unitInfo.${id}` as StringKey) : isWonder(id) ? t(`wonderInfo.${id}` as StringKey)
+          : isProject(id) ? `${t(`projInfo.${id}` as StringKey)} (${this.projectNow(id, c)})` : t(`bldInfo.${id}` as StringKey);
         const tip = info + (breaks ? ` ${t('city.pactWarn')}` : '');
-        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}${breaks ? ' breaks' : ''}${isWonder(id) ? ' wonder' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
+        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}${breaks ? ' breaks' : ''}${isWonder(id) ? ' wonder' : ''}${isProject(id) ? ' project' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
       };
       const units = opts.filter(isUnit).map(btn).join('');
       const blds = opts.filter((id) => !isUnit(id) && !isWonder(id)).map(btn).join('');
       const wonders = opts.filter(isWonder).map(btn).join('');
+      const projects = opts.filter(isProject).map(btn).join('');
       const cost = c.build ? buildCost(c.build) : 1;
       const has = (c.blds.length ? `<p class="info has">${t('city.has', { list: c.blds.map((k: BuildingKind) => t(`bld.${k}` as StringKey)).join(', ') })}</p>` : '') +
         (c.wonders.length ? `<p class="info has wonders">🏛 ${t('city.hasWonders', { list: c.wonders.map((k) => t(`wonder.${k}` as StringKey)).join(', ') })}</p>` : '');
@@ -1348,13 +1457,19 @@ export class Game {
         `<p class="status">${t('city.size', { size: c.size })} · ${growText}</p>` +
         `<div class="bar food"><i style="width:${Math.min(100, (c.food / need) * 100)}%"></i><span>${t('city.food', { food: c.food, need })}</span></div>` +
         `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` + has + this.cityPlanetHtml(c) +
+        (c.retired ? `<p class="info retired">🏭 ${t('city.retired')}</p>` : '') +
+        (gardenWaiting(s) === c ? `<p class="info garden-wait">${t('garden.city', { h: Math.round(s.health) })}</p>` : '') +
+        (c.blds.includes('factory') ? `<div class="acts"><button data-act="retire" class="retire">🏭 ${t('act.retire')}</button></div>` : '') +
         (c.build === 'factory' && hasPact(s) ? `<p class="why">${t('city.pactWarn')}</p>` : '') +
         `<p class="sub">${t('city.building')}</p>` +
         `<div class="bar work${c.build ? '' : ' idle'}"><i style="width:${c.build ? Math.min(100, (c.work / cost) * 100) : 0}%"></i><span>${doing}</span></div>` +
+        // planet projects come first: they are few, they come late, and they matter most then
+        (projects ? `<p class="sub small">${t('city.projects')}</p><div class="builds">${projects}</div>` : '') +
         `<p class="sub small">${t('city.units')}</p><div class="builds">${units}</div>` +
         (blds ? `<p class="sub small">${t('city.buildings')}</p><div class="builds">${blds}</div>` : '') +
         (wonders ? `<p class="sub small">${t('city.wonders')}</p><div class="builds">${wonders}</div>` : '');
       p.querySelectorAll<HTMLButtonElement>('[data-build]').forEach((el) => el.addEventListener('click', () => this.setBuild(c, el.dataset.build as BuildId)));
+      p.querySelector('[data-act="retire"]')?.addEventListener('click', () => this.askRetire(c));
     } else {
       const i = this.sel.at;
       b.setSelect(i);
@@ -1497,6 +1612,7 @@ export class Game {
       else if (e.key === 'f' || e.key === 'F') this.fortify();
       else if (e.key === 'z' || e.key === 'Z') this.wait();
       else if (e.key === 'u' || e.key === 'U') this.doUpgrade();
+      else if (e.key === 'k' || e.key === 'K') this.toggleKeep();
       else if (e.key === 'r' || e.key === 'R') this.showResearch();
       else if (e.key === 'p' || e.key === 'P') this.showPeoples();
       else if (e.key === 'g' || e.key === 'G') this.showPlanet();
