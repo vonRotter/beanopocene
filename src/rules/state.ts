@@ -4,9 +4,10 @@ import type { BuildingKind } from './buildings';
 import type { TechId } from './techs';
 import type { Tile } from './terrain';
 import type { Unit, UnitKind } from './units';
+import type { Victory, WonderKind } from './wonders';
 
 /** What a city can build: a unit or a building. */
-export type BuildId = UnitKind | BuildingKind;
+export type BuildId = UnitKind | BuildingKind | WonderKind;
 
 export interface Player {
   id: number;
@@ -65,12 +66,14 @@ export interface City {
   founded: number;
   capital: boolean;
   blds: BuildingKind[];
+  /** Wonders finished here (they go with the city when it is taken). */
+  wonders: WonderKind[];
   /** The people that founded it (a capital stays the capital of its founders' people, for conquest). */
   orig: number;
 }
 
 export interface GameState {
-  v: 4;
+  v: 5;
   /** The planet's health, 100 (fresh) to 0 (see planet.ts). */
   health: number;
   /** The last health stage announced (0 to 3). */
@@ -88,4 +91,6 @@ export interface GameState {
   nextId: number;
   /** Start tile of each people (by player id). */
   starts: number[];
+  /** Set once someone has won (the game can go on after it). */
+  over: { player: number; how: Victory } | null;
 }

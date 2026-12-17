@@ -197,7 +197,9 @@ const POLE = () => geo('pole', () => new THREE.CylinderGeometry(0.012, 0.012, 0.
 const FLAG = () => geo('flag', () => new THREE.PlaneGeometry(0.2, 0.12).translate(0.1, 0, 0));
 
 /** House spots that a city's big buildings take over (the index into SPOTS). */
-const PROP_SPOTS: [string, number][] = [['factory', 4], ['windsun', 3], ['park', 1], ['recycler', 6]];
+const PROP_SPOTS: [string, number][] = [
+  ['factory', 4], ['windsun', 3], ['park', 1], ['recycler', 6], ['pod', 7], ['lantern', 5], ['storytree', 8], ['clockwork', 2], ['vault', 0],
+];
 
 /** Spots for houses around the hall, nearest first. */
 const SPOTS: [number, number][] = [
@@ -212,6 +214,7 @@ export class CityView {
   private readonly props = new THREE.Group();
   private readonly smoke: THREE.Mesh[] = [];
   private blades: THREE.Group | null = null;
+  private gear: THREE.Group | null = null;
   private bldKey = '';
 
   constructor(readonly id: number, private readonly color: number, capital: boolean) {
@@ -253,14 +256,15 @@ export class CityView {
 
   /** Buildings you can see from afar: a smoking Factory, a turning wind wheel with a sun panel, Park trees, and a
    * Recycler. */
-  setBlds(blds: readonly string[], size: number): void {
-    const key = ['factory', 'windsun', 'park', 'recycler'].filter((b) => blds.includes(b)).join(',');
+  setBlds(blds: readonly string[], size: number, wonders: readonly string[] = []): void {
+    const key = PROP_SPOTS.map(([b]) => b).filter((b) => blds.includes(b) || wonders.includes(b)).join(',') + (wonders.includes('garden') ? ',garden' : '');
     if (key === this.bldKey) return;
     this.bldKey = key;
     this.setSize(size);
     this.props.clear();
     this.smoke.length = 0;
     this.blades = null;
+    this.gear = null;
     if (blds.includes('factory')) {
       const f = new THREE.Group();
       f.position.set(-0.36, 0.06, -0.24);
@@ -312,6 +316,7 @@ export class CityView {
       }
       this.props.add(g);
     }
+    this.addWonders(wonders);
     if (blds.includes('recycler')) {
       const r = new THREE.Group();
       r.position.set(0.48, 0.06, 0.02);
@@ -321,7 +326,76 @@ export class CityView {
     }
   }
 
+  /** The wonders: each one big and different, so a city with one stands out on the board. */
+  private addWonders(wonders: readonly string[]): void {
+    const at = (x: number, z: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0.06, z);
+      this.props.add(g);
+      return g;
+    };
+    if (wonders.includes('pod')) {
+      // a stepped stone pod, with a green bean on top
+      const g = at(-0.46, 0.02);
+      for (let k = 0; k < 4; k++) {
+        const w = 0.3 - k * 0.065;
+        g.add(mesh(geo(`podStep${k}`, () => new THREE.BoxGeometry(w, 0.07, w).translate(0, 0.035 + k * 0.07, 0)), toon(k % 2 ? 0xe3cf9c : 0xd6bf86)));
+      }
+      const bean = mesh(geo('podBean', () => new THREE.CapsuleGeometry(0.035, 0.06, 4, 8).rotateZ(Math.PI / 2)), toon(0x7cc95a), 0, 0.31, 0);
+      g.add(bean);
+    }
+    if (wonders.includes('lantern')) {
+      const g = at(0.02, -0.42);
+      g.add(mesh(geo('ltBase', () => new THREE.CylinderGeometry(0.07, 0.1, 0.5, 8).translate(0, 0.25, 0)), toon(0xf4ede0)));
+      g.add(mesh(geo('ltBand', () => new THREE.CylinderGeometry(0.075, 0.075, 0.05, 8).translate(0, 0.32, 0)), toon(0xd9534f)));
+      g.add(mesh(geo('ltLight', () => new THREE.SphereGeometry(0.06, 10, 8).translate(0, 0.56, 0)), toon(0xffe27a, { emissive: 0xc89a10 })));
+      g.add(mesh(geo('ltCap', () => new THREE.ConeGeometry(0.075, 0.08, 8).translate(0, 0.65, 0)), toon(0xd9534f)));
+    }
+    if (wonders.includes('storytree')) {
+      const g = at(0.22, 0.5);
+      g.add(mesh(geo('stTrunk', () => new THREE.CylinderGeometry(0.035, 0.06, 0.3, 7).translate(0, 0.15, 0)), toon(0x7a5536)));
+      for (const [x, y, z, r] of [[0, 0.38, 0, 0.16], [-0.1, 0.32, 0.04, 0.1], [0.1, 0.33, -0.02, 0.11]]) {
+        const top = mesh(geo('stTop', () => new THREE.IcosahedronGeometry(1, 1)), toon(0xf2b632), x, y, z);
+        top.scale.setScalar(r);
+        g.add(top);
+      }
+    }
+    if (wonders.includes('clockwork')) {
+      const g = at(0.02, 0.42);
+      g.add(mesh(geo('cwHall', () => new THREE.BoxGeometry(0.24, 0.16, 0.12).translate(0, 0.08, 0)), toon(0xb07a4a)));
+      const gear = new THREE.Group();
+      gear.position.set(0, 0.2, 0.07);
+      gear.add(mesh(geo('gear', () => new THREE.TorusGeometry(0.07, 0.022, 6, 12)), toon(0xd8a640)));
+      for (let k = 0; k < 8; k++) {
+        const tooth = mesh(geo('gearTooth', () => new THREE.BoxGeometry(0.03, 0.03, 0.03)), toon(0xd8a640));
+        const a = (k / 8) * Math.PI * 2;
+        tooth.position.set(Math.cos(a) * 0.1, Math.sin(a) * 0.1, 0);
+        tooth.rotation.z = a;
+        gear.add(tooth);
+      }
+      g.add(gear);
+      this.gear = gear;
+    }
+    if (wonders.includes('vault')) {
+      const g = at(0.34, 0.22);
+      g.add(mesh(geo('vaultMound', () => new THREE.SphereGeometry(0.14, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)), toon(0x9aa5ad)));
+      g.add(mesh(geo('vaultDoor', () => new THREE.BoxGeometry(0.07, 0.08, 0.02).translate(0, 0.04, 0)), toon(0x5fb3d9, { emissive: 0x0b3a50 }), 0, 0, 0.135));
+      g.add(mesh(geo('vaultSprout', () => new THREE.ConeGeometry(0.03, 0.08, 6).translate(0, 0.18, 0)), toon(0x3fae55)));
+    }
+    if (wonders.includes('garden')) {
+      // flowers all around the edge of the plaza
+      const colors = [0xff7eb6, 0xffd23f, 0xb48cff, 0xff8c42, 0x7ad3ff];
+      for (let k = 0; k < 18; k++) {
+        const a = (k / 18) * Math.PI * 2 + 0.1;
+        const f = mesh(geo('gFlower', () => new THREE.SphereGeometry(0.035, 7, 5)), toon(colors[k % colors.length]), Math.cos(a) * 0.6, 0.1, Math.sin(a) * 0.6);
+        this.props.add(f);
+        this.props.add(mesh(geo('gStem', () => new THREE.CylinderGeometry(0.006, 0.006, 0.06, 4).translate(0, 0.03, 0)), toon(0x3fae55), Math.cos(a) * 0.6, 0.04, Math.sin(a) * 0.6));
+      }
+    }
+  }
+
   update(time: number): void {
+    if (this.gear) this.gear.rotation.z = -time * 0.8;
     this.flag.rotation.y = Math.sin(time * 2.2 + this.id) * 0.25;
     if (this.blades) this.blades.rotation.z = time * 1.6 + this.id;
     // smoke puffs rise, grow, and fade, one after another

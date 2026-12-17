@@ -8,6 +8,7 @@ import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
 import { isFighter, sendHome, type Fight } from './combat';
 import { atWar, breakPacts, deals, newStance } from './diplomacy';
 import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn } from './planet';
+import { holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
 import type { BuildId, City, GameState, Player } from './state';
 import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
@@ -41,7 +42,7 @@ export const EAT = 2;
 export function newGame(seed: number, me: { leader: string; color: number }): GameState {
   const world = generate(seed);
   const s: GameState = {
-    v: 4, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
+    v: 5, over: null, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
   };
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
@@ -278,7 +279,7 @@ function foundCityAt(s: GameState, owner: number, at: number): City {
   p.nextName++;
   const city: City = {
     id: s.nextId++, owner, name, at, size: 1, food: 0, work: 0,
-    build: owner === 0 ? 'stick' : null, founded: s.turn, capital: !s.cities.some((c) => c.orig === owner), blds: [], orig: owner,
+    build: owner === 0 ? 'stick' : null, founded: s.turn, capital: !s.cities.some((c) => c.orig === owner), blds: [], wonders: [], orig: owner,
   };
   s.cities.push(city);
   reveal(s, owner, at, 2);
@@ -297,13 +298,17 @@ export function needFor(s: GameState, c: City): number {
   return s.players[c.owner].known.includes('medicine') ? Math.round(n * 0.8) : n;
 }
 
-/** What a tile gives to a people's city (Reed Boats: +1 food at sea). */
+/** What a tile gives to a people's city (Reed Boats: +1 food at sea; the Clockwork Hall: +1 work on mines). */
 export function cityTileYield(s: GameState, owner: number, i: number): Yield {
   const tile = s.tiles[i];
   const y = tileYield(tile);
   if (!TERRAIN[tile.t].land && s.players[owner].known.includes('boats')) y.food += 1;
+  if (tile.imp === 'mine' && holds(s, owner, 'clockwork')) y.work += 1;
   return y;
 }
+
+/** A city with water next to it. */
+export const byWater = (s: GameState, at: number): boolean => neighbors(at, s.w, s.h).some((j) => !TERRAIN[s.tiles[j].t].land);
 
 /**
  * What the city's own tile gives: its ground plus 1 food, 1 work and 1 idea (at least 2 food and 1 work), and one more
@@ -342,6 +347,10 @@ export function cityWork(s: GameState, c: City, land = landOwners(s)): { tiles: 
     ideasFlat += d.ideasFlat ?? 0;
   }
   if (c.blds.includes('library') && s.players[c.owner].known.includes('press')) ideasFlat += 1;
+  if (c.wonders.includes('pod')) workPct += POD_WORK;
+  if (c.wonders.includes('storytree')) ideasFlat += STORY_IDEAS;
+  // the Lantern Tower: ships come to every city of its people by the water
+  if (byWater(s, c.at) && holds(s, c.owner, 'lantern')) ideasFlat += 1;
   total.work = Math.floor(total.work * (1 + workPct) + 0.5);
   total.ideas = Math.floor(total.ideas * (1 + ideasPct) + 0.5) + ideasFlat;
   return { tiles, total };
@@ -377,7 +386,8 @@ export function turnsToGrow(s: GameState, c: City): number {
 }
 
 export const isUnit = (id: BuildId): id is UnitKind => id in UNITS;
-export const buildCost = (id: BuildId): number => (isUnit(id) ? UNITS[id].cost : BUILDINGS[id as BuildingKind].cost);
+export const buildCost = (id: BuildId): number =>
+  isUnit(id) ? UNITS[id].cost : isWonder(id) ? WONDERS[id].cost : BUILDINGS[id as BuildingKind].cost;
 
 /** Turns until a build is done (the current one by default). */
 export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build): number {
@@ -386,12 +396,13 @@ export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build
   return w > 0 ? Math.max(1, Math.ceil((buildCost(id) - c.work) / w)) : Infinity;
 }
 
-/** What a city can build now: units its people know, and buildings it does not have yet. */
+/** What a city can build now: units its people know, buildings it does not have yet, and wonders nobody has. */
 export function buildOptions(s: GameState, c: City): BuildId[] {
   const known = s.players[c.owner].known;
   return [
     ...UNIT_ORDER.filter((k) => unitUnlocked(known, k)),
     ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b)),
+    ...wondersOpen(s, c.owner),
   ];
 }
 
@@ -480,7 +491,8 @@ export interface TurnEvent {
   kind:
     | 'grew' | 'starved' | 'built' | 'needSize' | 'learned' | 'jobDone' | 'idle'
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
-    | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken';
+    | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
+    | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -493,6 +505,8 @@ export interface TurnEvent {
   fight?: Fight;
   /** A unit sent home had no home to go to. */
   gone?: boolean;
+  wonder?: WonderKind;
+  how?: Victory;
 }
 
 /** Ends the turn for everyone: work goes on, cities grow and build, research moves, units get their moves back. */
@@ -541,6 +555,8 @@ export function endTurn(s: GameState): TurnEvent[] {
       if (def.minSize > 1) c.size--;
       addUnit(s, c.owner, c.build, c.at);
       ev.push({ kind: 'built', city: c.id, unit: c.build });
+    } else if (isWonder(c.build)) {
+      finishWonder(s, c, c.build, ev);
     } else {
       c.work -= cost;
       c.blds.push(c.build);
@@ -572,8 +588,37 @@ export function endTurn(s: GameState): TurnEvent[] {
   }
   updateAlive(s, ev);
   for (const e of planetTurn(s)) ev.push({ kind: e.kind, city: -1, at: e.at, other: e.stage, job: e.imp });
+  if (!s.over) {
+    const w = winner(s);
+    if (w) {
+      s.over = w;
+      ev.push({ kind: 'victory', city: -1, owner: w.player, how: w.how });
+    }
+  }
   s.turn++;
   return ev;
+}
+
+/** A city finishes a wonder: it is its people's now, every other city building it stops (keeping its work), and the
+ * Story Tree gives a tech. */
+function finishWonder(s: GameState, c: City, w: WonderKind, ev: TurnEvent[]): void {
+  c.work -= WONDERS[w].cost;
+  c.wonders.push(w);
+  ev.push({ kind: 'wonder', city: c.id, owner: c.owner, wonder: w });
+  for (const o of s.cities) {
+    if (o === c || o.build !== w) continue;
+    o.build = null;
+    ev.push({ kind: 'wonderLost', city: o.id, owner: o.owner, wonder: w, other: c.owner });
+  }
+  if (w === 'storytree') {
+    const p = s.players[c.owner];
+    const tech = p.research ?? available(p.known).sort((a, b) => TECHS[a].cost - TECHS[b].cost)[0];
+    if (tech) {
+      p.known.push(tech);
+      if (p.research === tech) p.research = null;
+      ev.push({ kind: 'learned', city: -1, tech, owner: p.id });
+    }
+  }
 }
 
 /** The player's units that still want orders this turn (not working, fortified or waiting, and with moves left). */
@@ -639,5 +684,10 @@ export function migrate(raw: unknown): GameState | null {
     for (const p of s.players) if (p.dip) p.dip.pact ??= false;
     (s as { v: number }).v = 4;
   }
-  return s.v === 4 ? s : null;
+  if ((s.v as number) === 4) {
+    for (const c of s.cities) c.wonders ??= [];
+    s.over ??= null;
+    (s as { v: number }).v = 5;
+  }
+  return s.v === 5 ? s : null;
 }

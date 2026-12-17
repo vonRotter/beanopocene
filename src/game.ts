@@ -13,6 +13,7 @@ import {
   power, remember, stance,
 } from './rules/diplomacy';
 import { cityFootprint, footprint } from './rules/planet';
+import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, scoreOf, wonderCity, WONDER_KINDS, type WonderKind } from './rules/wonders';
 import type { BuildingKind } from './rules/buildings';
 import {
   buildCost, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
@@ -284,7 +285,7 @@ export class Game {
         }
       }
       v.setSize(c.size);
-      v.setBlds(c.blds, c.size);
+      v.setBlds(c.blds, c.size, c.wonders);
       v.group.visible = !!seen[c.at];
       const tag = this.cityTags.get(c.id)!;
       const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
@@ -435,6 +436,12 @@ export class Game {
       this.puffs.push(p);
       this.scene.add(p.group);
     }
+  }
+
+  private puff(at: THREE.Vector3): void {
+    const p = new Puff(at);
+    this.puffs.push(p);
+    this.scene.add(p.group);
   }
 
   private fightToast(f: Fight): void {
@@ -707,6 +714,29 @@ export class Game {
         ]);
         return;
       }
+      case 'wonder': {
+        const c = s.cities.find((x) => x.id === e.city), wonder = t(`wonder.${e.wonder}` as StringKey);
+        if (!c) return;
+        if (e.owner === 0) {
+          this.hud.toast(`🏛 <b>${t('toast.wonderMine', { name: c.name, wonder: the(wonder) })}</b>`, 7);
+          const v = this.cities.get(c.id);
+          if (v) for (let k = 0; k < 3; k++) this.puff(v.group.position.clone().add(new THREE.Vector3((k - 1) * 0.3, 0.2, 0)));
+        } else this.hud.toast(`${dot(e.owner)}🏛 ${t('toast.wonderTheirs', { people: P(e.owner).people, wonder: the(wonder) })}`, 6);
+        return;
+      }
+      case 'wonderLost': {
+        const c = s.cities.find((x) => x.id === e.city);
+        if (c && e.owner === 0) {
+          this.hud.toast(`${dot(e.other)}${t('toast.wonderLost', { people: P(e.other).people, wonder: the(t(`wonder.${e.wonder}` as StringKey)), name: c.name })}`, 7);
+        }
+        return;
+      }
+      case 'wonderStarted':
+        if (e.owner !== 0 && e.wonder === 'garden') this.say(e.owner!, t('msg.gardenStarted', { people: the(P(e.owner).people) }));
+        return;
+      case 'victory':
+        this.enqueue(() => this.showVictory());
+        return;
       case 'pactBroken':
         this.hud.toast(`<b>${t('toast.pactBroken')}</b>`, 6);
         return;
@@ -848,6 +878,65 @@ export class Game {
   // ================================================================ research
 
   /** The tech picker: three ages side by side, each tech a card. */
+  // ---------------------------------------------------------------- winning
+
+  /** The ways to win, how far each people is, the points, and the wonders of the world. */
+  private showWinning(): void {
+    const s = this.s;
+    if (!s || this.demo) return;
+    const me = s.players[0];
+    const garden = wonderCity(s, 'garden');
+    const yes = (b: boolean) => (b ? `<b class="yes">${t('win.yes')}</b>` : t('win.no'));
+    const caps = capitalsHeld(s, 0);
+    const shown = s.players.filter((p) => p.id === 0 || (p.alive && this.known.has(p.id)));
+    const rows = shown.map((p) => {
+      // counts in the columns (the points per thing are written above the table), points at the end
+      const sc = scoreOf(s, p.id);
+      return `<tr><td><b class="dot" style="background:${css(p.color)}"></b>${p.id === 0 ? t('win.you') : p.people}</td>` +
+        `<td>${sc.cities / 2}</td><td>${sc.people}</td><td>${sc.techs / 2}</td><td>${sc.wonders / 10}</td><td>${Math.round(s.health)}</td><td><b>${sc.total}</b></td></tr>`;
+    }).join('');
+    const wonders = WONDER_KINDS.map((w: WonderKind) => {
+      const c = wonderCity(s, w);
+      const who = c ? `<b class="dot" style="background:${css(s.players[c.owner].color)}"></b>${c.owner === 0 ? `${t('win.you')} (${c.name})` : s.players[c.owner].people}` : `<span class="free">${t('win.wonderFree')}</span>`;
+      return `<li title="${t(`wonderInfo.${w}` as StringKey)}"><span>🏛 ${t(`wonder.${w}` as StringKey)}</span><span>${who}</span></li>`;
+    }).join('');
+    const turns = s.turn <= LAST_TURN ? t('win.turns', { turn: s.turn, last: LAST_TURN, left: LAST_TURN - s.turn + 1 }) : t('win.turnsOver', { turn: s.turn });
+    const gardenText = garden ? (garden.owner === 0 ? t('win.yes') : s.players[garden.owner].people) : t('win.nobody');
+    this.hud.menu({
+      cls: 'winning', title: `🏆 ${t('win.title')}`,
+      html:
+        `<p class="status">${turns}</p>` +
+        `<div class="way"><h3>🌱 ${t('win.care')}</h3><p>${t('win.careHow')}</p><p class="now">${t('win.careNow', {
+          h: Math.round(s.health) + (s.health >= CARE_HEALTH ? ' ✓' : ''), tech: yes(me.known.includes('living')), garden: gardenText })}</p></div>` +
+        `<div class="way"><h3>⚔️ ${t('win.conquest')}</h3><p>${t('win.conquestHow')}</p><p class="now">${t('win.conquestNow', caps)}</p></div>` +
+        `<div class="way"><h3>⭐ ${t('win.score')}</h3><p>${t('win.scoreHow', { last: LAST_TURN })}</p><p class="small">${t('win.scorePoints')}</p>` +
+        `<table class="scores"><tr><th></th>${['cities', 'people', 'techs', 'wonders', 'planet'].map((k) => `<th>${t(`win.col.${k}` as StringKey)}</th>`).join('')}<th>${t('win.scores')}</th></tr>${rows}</table></div>` +
+        `<p class="sub">${t('win.wonders')}</p><ul class="wonders">${wonders}</ul>`,
+      items: [{ label: t('win.close'), act: () => this.menuDone() }], back: () => this.menuDone(),
+    });
+  }
+
+  /** Someone has won: say who and how. The game can go on. */
+  private showVictory(): void {
+    const s = this.s!, o = s.over;
+    if (!o) return this.menuDone();
+    const p = s.players[o.player];
+    const mine = o.player === 0;
+    const items = [
+      { label: t('victory.keep'), cls: 'primary', act: () => this.menuDone() },
+      { label: t('victory.new'), cls: '', act: () => this.start(null) },
+    ];
+    if (couch?.back) items.push({ label: t('title.back'), cls: '', act: () => this.backToIsland() });
+    const sc = scoreOf(s, o.player).total;
+    this.hud.menu({
+      cls: `victory${mine ? ' mine' : ''}`,
+      title: mine ? `🏆 ${t('victory.youTitle')}` : t('victory.theyTitle', { people: p.people }),
+      html: `<p>${mine ? t(`victory.you.${o.how}` as StringKey, { people: the(p.people) }) : t(`victory.they.${o.how}` as StringKey, { people: p.people })}</p>` +
+        `<p class="small">${t('win.scores')}: ${sc}</p>`,
+      items,
+    });
+  }
+
   // ---------------------------------------------------------------- the planet
 
   /** "+0.4" / "−1.2": a change per turn, shown for 10 turns. */
@@ -940,7 +1029,7 @@ export class Game {
   }
 
   private buildName(id: BuildId): string {
-    return isUnit(id) ? t(`unit.${id}` as StringKey) : t(`bld.${id}` as StringKey);
+    return isUnit(id) ? t(`unit.${id}` as StringKey) : isWonder(id) ? t(`wonder.${id}` as StringKey) : t(`bld.${id}` as StringKey);
   }
 
   /** Moves left, in thirds when roads made them fractional (2⅔). */
@@ -957,6 +1046,7 @@ export class Game {
       ...(d.units ?? []).map((k) => t(`unit.${k}` as StringKey)),
       ...(d.buildings ?? []).map((k) => t(`bld.${k}` as StringKey)),
       ...(d.jobs ?? []).map((k) => t(`job.${k}` as StringKey)),
+      ...(d.wonders ?? []).map((k) => t(`wonder.${k}` as StringKey)),
     ].join(', ');
   }
 
@@ -980,12 +1070,14 @@ export class Game {
       `<span class="turn">${t('top.turn', { turn: s.turn })}</span>` +
       `<span class="cities">${n === 1 ? t('top.city1') : t('top.cities', { n })}</span>` + research +
       (n ? this.planetChip() : '') +
+      (n ? `<button class="win-btn${s.over ? ' done' : ''}" title="V">🏆 ${t('top.win')}</button>` : '') +
       (this.known.size ? `<button class="peoples-btn${s.players.some((p) => p.dip?.war && p.alive) ? ' war' : ''}" title="P">🤝 ${t('top.peoples')}</button>` : '') +
       `<button class="menu-btn" title="Esc">☰</button>`;
     this.hud.top.querySelector('.menu-btn')!.addEventListener('click', () => this.pause());
     this.hud.top.querySelector('.peoples-btn')?.addEventListener('click', () => this.showPeoples());
     this.hud.top.querySelector('.research-chip')?.addEventListener('click', () => this.showResearch());
     this.hud.top.querySelector('.planet-btn')?.addEventListener('click', () => this.showPlanet());
+    this.hud.top.querySelector('.win-btn')?.addEventListener('click', () => this.showWinning());
 
     const need = this.nextNeed();
     this.hud.endBtn.textContent =
@@ -1065,13 +1157,16 @@ export class Game {
       const btn = (id: BuildId): string => {
         const small = isUnit(id) && c.size < UNITS[id].minSize ? ` · ${t('city.needSize', { n: UNITS[id].minSize })}` : '';
         const breaks = id === 'factory' && hasPact(s);
-        const tip = (isUnit(id) ? t(`unitInfo.${id}` as StringKey) : t(`bldInfo.${id}` as StringKey)) + (breaks ? ` ${t('city.pactWarn')}` : '');
-        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}${breaks ? ' breaks' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
+        const info = isUnit(id) ? t(`unitInfo.${id}` as StringKey) : isWonder(id) ? t(`wonderInfo.${id}` as StringKey) : t(`bldInfo.${id}` as StringKey);
+        const tip = info + (breaks ? ` ${t('city.pactWarn')}` : '');
+        return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}${breaks ? ' breaks' : ''}${isWonder(id) ? ' wonder' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
       };
       const units = opts.filter(isUnit).map(btn).join('');
-      const blds = opts.filter((id) => !isUnit(id)).map(btn).join('');
+      const blds = opts.filter((id) => !isUnit(id) && !isWonder(id)).map(btn).join('');
+      const wonders = opts.filter(isWonder).map(btn).join('');
       const cost = c.build ? buildCost(c.build) : 1;
-      const has = c.blds.length ? `<p class="info has">${t('city.has', { list: c.blds.map((k: BuildingKind) => t(`bld.${k}` as StringKey)).join(', ') })}</p>` : '';
+      const has = (c.blds.length ? `<p class="info has">${t('city.has', { list: c.blds.map((k: BuildingKind) => t(`bld.${k}` as StringKey)).join(', ') })}</p>` : '') +
+        (c.wonders.length ? `<p class="info has wonders">🏛 ${t('city.hasWonders', { list: c.wonders.map((k) => t(`wonder.${k}` as StringKey)).join(', ') })}</p>` : '');
       const doing = c.build ? `${this.buildName(c.build)}: ${c.work} / ${cost}` : t('city.nothing');
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${c.name}${c.capital ? ` <small>${t('city.capital')}</small>` : ''}</h2>` +
@@ -1082,7 +1177,8 @@ export class Game {
         `<p class="sub">${t('city.building')}</p>` +
         `<div class="bar work${c.build ? '' : ' idle'}"><i style="width:${c.build ? Math.min(100, (c.work / cost) * 100) : 0}%"></i><span>${doing}</span></div>` +
         `<p class="sub small">${t('city.units')}</p><div class="builds">${units}</div>` +
-        (blds ? `<p class="sub small">${t('city.buildings')}</p><div class="builds">${blds}</div>` : '');
+        (blds ? `<p class="sub small">${t('city.buildings')}</p><div class="builds">${blds}</div>` : '') +
+        (wonders ? `<p class="sub small">${t('city.wonders')}</p><div class="builds">${wonders}</div>` : '');
       p.querySelectorAll<HTMLButtonElement>('[data-build]').forEach((el) => el.addEventListener('click', () => this.setBuild(c, el.dataset.build as BuildId)));
     } else {
       const i = this.sel.at;
@@ -1228,6 +1324,7 @@ export class Game {
       else if (e.key === 'r' || e.key === 'R') this.showResearch();
       else if (e.key === 'p' || e.key === 'P') this.showPeoples();
       else if (e.key === 'g' || e.key === 'G') this.showPlanet();
+      else if (e.key === 'v' || e.key === 'V') this.showWinning();
     });
     addEventListener('keyup', (e) => this.held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
     addEventListener('blur', () => this.held.clear());

@@ -309,6 +309,60 @@ try {
   s = await st();
   if (!s.players[1].dip.pact) fail('accepting should make a pact');
 
+  step('a wonder: the city panel offers it, the city finishes it');
+  await page.evaluate(() => {
+    const s = window.__bp.state();
+    s.players[0].known.push(...['fire', 'stone', 'wheel', 'bronze', 'clay', 'letters', 'boats'].filter((k) => !s.players[0].known.includes(k)));
+  });
+  await bp('redraw');
+  for (let k = 0; k < 8 && (await bp('sel'))?.kind !== 'city'; k++) {
+    await page.keyboard.down('Shift');
+    await page.mouse.click(cpos.x, cpos.y);
+    await page.keyboard.up('Shift');
+  }
+  await page.waitForSelector('.panel [data-build="pod"]');
+  await page.click('.panel [data-build="pod"]');
+  await page.evaluate(() => { const s = window.__bp.state(); s.cities.find((c) => c.owner === 0).work = 200; });
+  await endTurns(1);
+  s = await st();
+  if (!s.cities.find((c) => c.owner === 0).wonders.includes('pod')) fail('the Great Pod should be finished');
+  await page.evaluate(() => { const c = window.__bp.state().cities.find((x) => x.owner === 0); c.wonders.push('lantern', 'storytree', 'clockwork', 'vault'); });
+  await bp('redraw');
+  await page.waitForTimeout(800);
+  await snap('wonders-city');
+
+  step('the ways to win (V)');
+  await page.keyboard.press('v');
+  await page.waitForSelector('.menu.winning');
+  const win = await page.textContent('.menu.winning');
+  if (!/By care/.test(win) || !/By conquest/.test(win) || !/By score/.test(win) || !/The Great Pod/.test(win)) fail(`winning card incomplete: ${win}`);
+  await snap('winning');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+
+  step('a win by care, then keep playing');
+  await page.evaluate(() => { const s = window.__bp.state(); s.health = 85; s.cities.find((c) => c.owner === 0).wonders.push('garden'); });
+  await bp('redraw');
+  await bp('endTurn');
+  // other news of the turn (the planet is fresh again, rivals speaking) comes first
+  for (let m = 0; m < 8 && !(await page.isVisible('.menu.victory')); m++) {
+    if (await page.isVisible('.menu.planet-msg')) await page.click('.menu.planet-msg .items button');
+    else if (await page.isVisible('.menu.speech')) await page.click('.menu.speech .items button');
+    else if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
+    else await page.waitForTimeout(200);
+  }
+  await page.waitForSelector('.menu.victory');
+  if (!/You won/.test(await page.textContent('.menu.victory'))) fail('the victory screen should say you won');
+  await snap('victory');
+  await page.click('.menu.victory .items button');
+  for (let m = 0; m < 6 && (await bp('menuOpen')); m++) {
+    if (await page.isVisible('.menu.speech')) await page.click('.menu.speech .items button');
+    else if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
+    else break;
+  }
+  await endTurns(1);
+  if (await page.isVisible('.menu.victory')) fail('the victory screen should come once');
+
   step('zoomed out');
   await page.mouse.move(640, 360);
   for (let k = 0; k < 8; k++) await page.mouse.wheel(0, 300);

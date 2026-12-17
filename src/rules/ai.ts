@@ -8,7 +8,7 @@ import type { BuildingKind } from './buildings';
 import { defenderAt, fight, inRange, isFighter, isThrow, winChance } from './combat';
 import { addMood, atWar, declareWar, power, remember, stance } from './diplomacy';
 import {
-  buildOptions, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, jobProblem, met, reveal, startJob, walkToGoal,
+  buildOptions, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, turnsToBuild, jobProblem, met, reveal, startJob, walkToGoal,
   type TurnEvent,
 } from './game';
 import { neighbors, tileDist, within } from './hex';
@@ -16,6 +16,7 @@ import { roll } from './rng';
 import type { BuildId, City, GameState } from './state';
 import { tileYield } from './terrain';
 import { UNITS, type Unit, type UnitKind } from './units';
+import { isWonder, type WonderKind } from './wonders';
 
 interface Mind {
   /** How many cities it wants. */
@@ -28,17 +29,17 @@ interface Mind {
   odds: number;
   /** Each turn of a long war, the chance it offers peace even when it is not losing. */
   peace: number;
-  /** Buildings, most wanted first. */
-  builds: BuildingKind[];
+  /** Buildings and wonders, most wanted first. */
+  builds: (BuildingKind | WonderKind)[];
   /** Cares for the planet: plants forests, offers a Green Pact. */
   green: boolean;
 }
 
 const MINDS: Record<number, Mind> = {
   1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, green: true,
-    builds: ['granary', 'library', 'park', 'workshop', 'walls', 'windsun', 'recycler', 'factory'] },
+    builds: ['granary', 'library', 'storytree', 'park', 'workshop', 'walls', 'vault', 'windsun', 'recycler', 'garden', 'factory'] },
   2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, green: false,
-    builds: ['workshop', 'walls', 'factory', 'granary', 'library', 'windsun', 'park', 'recycler'] },
+    builds: ['workshop', 'walls', 'pod', 'factory', 'clockwork', 'granary', 'library', 'lantern', 'windsun', 'park', 'recycler'] },
 };
 const mind = (r: number): Mind => MINDS[r] ?? MINDS[2];
 
@@ -56,7 +57,11 @@ export function rivalsAct(s: GameState): TurnEvent[] {
     introduce(s, p.id);
     think(s, p.id, ev);
     for (const c of s.cities.filter((x) => x.owner === p.id)) {
-      if (!c.build) c.build = chooseBuild(s, c);
+      if (!c.build) {
+        c.build = chooseBuild(s, c);
+        // everyone hears when someone starts the World Garden: it can win the game
+        if (c.build === 'garden') ev.push({ kind: 'wonderStarted', city: c.id, owner: p.id, wonder: 'garden' });
+      }
       if (!c.build) c.work = Math.min(c.work, 60);
     }
     for (const u of s.units.filter((x) => x.owner === p.id)) {
@@ -163,7 +168,12 @@ function chooseBuild(s: GameState, c: City): BuildId | null {
   if (opts.includes('gardener') && gardeners < Math.ceil(n / 2)) return 'gardener';
   // a Green Pact means no new Factories
   const pact = stance(s, r).pact;
-  for (const b of m.builds) if (opts.includes(b) && !(b === 'factory' && pact)) return b;
+  for (const b of m.builds) {
+    if (!opts.includes(b) || (b === 'factory' && pact)) continue;
+    // a wonder: one city at a time, and only a city that can finish it in time
+    if (isWonder(b) && (s.cities.some((x) => x.owner === r && x.build === b) || turnsToBuild(s, c, b) > 40)) continue;
+    return b;
+  }
   return null;
 }
 

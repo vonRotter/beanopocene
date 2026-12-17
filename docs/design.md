@@ -196,17 +196,42 @@ One of each in the world; the first people to finish one gets it.
 | Wonder | Real echo | Effect |
 |---|---|---|
 | The Great Pod | the pyramids | +25 % work in its city |
-| The Lantern Tower | the lighthouse of Alexandria | boats move +1 |
-| The Leaf Library | the library of Alexandria | a free tech, +2 ideas |
-| The Clockwork Hall | the first factories | +1 work on every mine |
-| The Seed Vault | the Svalbard seed vault | +1 planet health every turn |
+| The Lantern Tower | the lighthouse of Alexandria | +1 idea in every city of its people by the water |
+| The Story Tree | the library of Alexandria | a free tech, +2 ideas in its city |
+| The Clockwork Hall | the first factories | +1 work on every mine its people work |
+| The Seed Vault | the Svalbard seed vault | +0.25 planet health every turn |
 | The World Garden | (victory) | build it to win by care |
+
+### As built (milestone 5)
+
+- Techs open them: Reed Boats → Lantern Tower (90 work), Bean Bronze → Great Pod (120), Leaf Letters → Story
+  Tree (140), Medicine → Seed Vault (220), Factories → Clockwork Hall (260), Living Planet → World Garden
+  (600). They are in `src/rules/wonders.ts`.
+- Changes from the first plan, decided while building: there are no boats yet, so the Lantern Tower brings
+  ideas by sea instead of moving boats; the wonder library is the Story Tree, because "Leaf Library" is
+  already a city building; and the Seed Vault gives +0.25 a turn, because +1 would hold the planet at 100
+  and make the footprint meaningless.
+- When one people finishes a wonder, every other city building it stops and keeps its work. A wonder goes
+  with its city when the city is taken. The Story Tree's free tech is the one being researched (or the
+  cheapest one open).
+- The Lima League builds the Story Tree, the Seed Vault, and the World Garden; the Fava Folk the Great Pod,
+  the Clockwork Hall, and the Lantern Tower. A rival builds one wonder at a time per kind and only in a city
+  that can finish it within 40 turns. When a rival starts the World Garden, its leader says so.
+- Pacing: the Steam Age techs cost 1.4 times and the Spark Age 1.7 times the first numbers, and Living
+  Planet 1100 ideas, so the tree lasts the 200 turns. In simulations against a player with one city, the
+  Lima League wins by care between turns 169 and 190 in three of five seeds, and the other two end on
+  score at turn 200. With everyone building Factories, the planet now bottoms out at about 17 around turn
+  125 (all of stage 3) before the Spark Age repairs it.
 
 ## Winning
 
 - **Care victory:** learn Living Planet and build the World Garden while planet health is 75 or more.
 - **Conquest victory:** hold every rival's first city (its capital).
-- At turn 200, the game ends with a score (cities, people, techs, wonders, and planet health).
+- At turn 200, the game ends with a score: 2 a city, 1 a person, 2 a tech, 10 a wonder, and the planet's
+  health / 4 (the same for everyone).
+- Any people can win, the rivals too. After a win, the game can go on (the win is told once).
+- The ways to win, the points, and the wonders of the world are on one card (V, or the trophy in the top
+  bar).
 
 You lose only if you lose every city.
 

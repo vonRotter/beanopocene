@@ -7,6 +7,7 @@ import { tileDist, within, neighbors } from './hex';
 import { roll } from './rng';
 import type { City, GameState } from './state';
 import { TERRAIN } from './terrain';
+import { VAULT_HEAL } from './wonders';
 
 /** Per turn: each person in a city above size 4 (Cleaner Cities and a Recycler each halve it). */
 export const CITY_HARM = 0.012;
@@ -48,7 +49,8 @@ export function cityFootprint(s: GameState, c: City): { harm: number; heal: numb
     size *= 0.5;
     factory *= 0.5;
   }
-  const heal = (c.blds.includes('park') ? PARK_HEAL : 0) + (c.blds.includes('windsun') ? WINDSUN_HEAL : 0) + (c.blds.includes('recycler') ? RECYCLER_HEAL : 0);
+  const heal = (c.blds.includes('park') ? PARK_HEAL : 0) + (c.blds.includes('windsun') ? WINDSUN_HEAL : 0) + (c.blds.includes('recycler') ? RECYCLER_HEAL : 0) +
+    (c.wonders.includes('vault') ? VAULT_HEAL : 0);
   return { harm: size + factory, heal };
 }
 

@@ -8,7 +8,7 @@ It is a guest game of [Couch Party Island](https://vonrotter.github.io/couch/): 
 cabinet with the island's profile, saves per profile, and has a way back. The design, the owner's decisions,
 and the milestone plan are in [`docs/design.md`](docs/design.md).
 
-## State: the planet's health (milestone 4)
+## State: wonders and winning (milestone 5)
 
 What works now:
 
@@ -41,12 +41,17 @@ What works now:
 - Green Pact: no Factories for either side. The Lima League offers one when the planet starts to suffer; the
   Fava Folk only when the haze is plain to see (and they stop asking after two refusals). Building a Factory
   under a pact breaks it, and every people remembers. A pact also holds back a rival's war of strength.
+- Six wonders, one of each in the world: the Great Pod, the Lantern Tower, the Story Tree, the Clockwork
+  Hall, the Seed Vault, and the World Garden. The rivals race for them too, and a finished wonder shows on its
+  city.
+- Three ways to win, for every people: by care (the World Garden while the planet's health is 75 or more),
+  by conquest (every other people's first city), or by points after turn 200. The ways to win card (V) shows
+  how far each one is.
 - Factories smoke, Wind and Sun Farms turn, and Parks and Recyclers show on the city.
 - The game saves at every turn, per Couch profile, and continues after a reload. Older saves are brought up
   to date.
 
-Next, in order (from the design): wonders and the two victories, then Sprout's step-by-step help and
-difficulty levels.
+Next (from the design): Sprout's step-by-step help, difficulty levels, sound, and a full play-through.
 
 ## Controls
 
@@ -62,6 +67,7 @@ difficulty levels.
 | Research | R (or the bulb in the top bar) |
 | Peoples (peace, war, trade, Green Pact) | P (or the button in the top bar) |
 | The planet | G (or the globe in the top bar) |
+| Ways to win, points, wonders | V (or the trophy in the top bar) |
 | Pause | Esc |
 
 ## Run it

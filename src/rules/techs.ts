@@ -1,9 +1,9 @@
 // Research: bean history with real echoes, in three ages (docs/design.md, "Eras and research"). Each tech costs ideas
-// and opens units, buildings, or Gardener work. The footprint and the World Garden come in later milestones; the
-// techs that lead there are in the tree already.
+// and opens units, buildings, wonders, or Gardener work.
 
 import type { BuildingKind } from './buildings';
 import type { UnitKind } from './units';
+import type { WonderKind } from './wonders';
 
 export type Age = 'sprout' | 'steam' | 'spark';
 export type Job = 'farm' | 'mine' | 'road' | 'clear' | 'plant';
@@ -20,30 +20,31 @@ export interface TechDef {
   units?: UnitKind[];
   buildings?: BuildingKind[];
   jobs?: Job[];
+  wonders?: WonderKind[];
 }
 
 export const TECHS: Record<TechId, TechDef> = {
   gathering: { age: 'sprout', cost: 0, needs: [] },
-  fire: { age: 'sprout', cost: 12, needs: ['gathering'] },
+  fire: { age: 'sprout', cost: 10, needs: ['gathering'] },
   farming: { age: 'sprout', cost: 15, needs: ['gathering'], units: ['gardener'], jobs: ['farm', 'plant'] },
   clay: { age: 'sprout', cost: 30, needs: ['fire'], buildings: ['granary'] },
   stone: { age: 'sprout', cost: 30, needs: ['fire'], units: ['slinger'], buildings: ['workshop'], jobs: ['mine', 'clear'] },
-  boats: { age: 'sprout', cost: 32, needs: ['gathering'] },
-  letters: { age: 'sprout', cost: 50, needs: ['clay'], buildings: ['library'] },
+  boats: { age: 'sprout', cost: 30, needs: ['gathering'], wonders: ['lantern'] },
+  letters: { age: 'sprout', cost: 50, needs: ['clay'], buildings: ['library'], wonders: ['storytree'] },
   wheel: { age: 'sprout', cost: 50, needs: ['stone'], jobs: ['road'] },
-  bronze: { age: 'sprout', cost: 70, needs: ['stone', 'wheel'], units: ['guard'], buildings: ['walls'] },
-  iron: { age: 'steam', cost: 180, needs: ['bronze'] },
-  steam: { age: 'steam', cost: 210, needs: ['iron', 'wheel'], units: ['crawler'] },
-  press: { age: 'steam', cost: 195, needs: ['letters'] },
-  medicine: { age: 'steam', cost: 210, needs: ['press'], buildings: ['park'] },
-  factories: { age: 'steam', cost: 250, needs: ['steam'], buildings: ['factory'] },
-  rails: { age: 'steam', cost: 250, needs: ['steam'] },
-  rifles: { age: 'steam', cost: 225, needs: ['iron'], units: ['rifle'] },
-  spark: { age: 'spark', cost: 320, needs: ['factories', 'medicine'], units: ['rover'] },
-  windsun: { age: 'spark', cost: 350, needs: ['spark'], buildings: ['windsun'] },
-  recycling: { age: 'spark', cost: 350, needs: ['spark'], buildings: ['recycler'] },
-  cleaner: { age: 'spark', cost: 380, needs: ['recycling'] },
-  living: { age: 'spark', cost: 450, needs: ['windsun', 'cleaner'] },
+  bronze: { age: 'sprout', cost: 70, needs: ['stone', 'wheel'], units: ['guard'], buildings: ['walls'], wonders: ['pod'] },
+  iron: { age: 'steam', cost: 250, needs: ['bronze'] },
+  steam: { age: 'steam', cost: 295, needs: ['iron', 'wheel'], units: ['crawler'] },
+  press: { age: 'steam', cost: 275, needs: ['letters'] },
+  medicine: { age: 'steam', cost: 295, needs: ['press'], buildings: ['park'], wonders: ['vault'] },
+  factories: { age: 'steam', cost: 350, needs: ['steam'], buildings: ['factory'], wonders: ['clockwork'] },
+  rails: { age: 'steam', cost: 350, needs: ['steam'] },
+  rifles: { age: 'steam', cost: 315, needs: ['iron'], units: ['rifle'] },
+  spark: { age: 'spark', cost: 545, needs: ['factories', 'medicine'], units: ['rover'] },
+  windsun: { age: 'spark', cost: 595, needs: ['spark'], buildings: ['windsun'] },
+  recycling: { age: 'spark', cost: 595, needs: ['spark'], buildings: ['recycler'] },
+  cleaner: { age: 'spark', cost: 645, needs: ['recycling'] },
+  living: { age: 'spark', cost: 1100, needs: ['windsun', 'cleaner'], wonders: ['garden'] },
 };
 
 export const TECH_IDS = Object.keys(TECHS) as TechId[];
