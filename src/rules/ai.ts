@@ -8,14 +8,14 @@ import type { BuildingKind } from './buildings';
 import { defenderAt, fight, inRange, isFighter, isThrow, winChance } from './combat';
 import { addMood, atWar, declareWar, power, remember, stance } from './diplomacy';
 import {
-  buildOptions, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, turnsToBuild, jobProblem, met, reveal, startJob, walkToGoal,
-  type TurnEvent,
+  boatAt, buildOptions, byWater, canEnter, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, isWater, jobProblem, met,
+  passengers, reveal, startJob, step, turnsToBuild, upgrade, walkToGoal, type TurnEvent,
 } from './game';
 import { neighbors, tileDist, within } from './hex';
 import { roll } from './rng';
 import type { BuildId, City, GameState } from './state';
 import { tileYield } from './terrain';
-import { UNITS, type Unit, type UnitKind } from './units';
+import { isBoat, UNITS, type Unit, type UnitKind } from './units';
 import { isWonder, type WonderKind } from './wonders';
 
 interface Mind {
@@ -56,6 +56,8 @@ export function rivalsAct(s: GameState): TurnEvent[] {
     if (p.human || !p.alive) continue;
     introduce(s, p.id);
     think(s, p.id, ev);
+    plans.set(p.id, planWar(s, p.id));
+    upgradeGuards(s, p.id);
     for (const c of s.cities.filter((x) => x.owner === p.id)) {
       if (!c.build) {
         c.build = chooseBuild(s, c);
@@ -64,15 +66,141 @@ export function rivalsAct(s: GameState): TurnEvent[] {
       }
       if (!c.build) c.work = Math.min(c.work, 60);
     }
-    for (const u of s.units.filter((x) => x.owner === p.id)) {
+    // boats first, so beans can step into a boat that just came in
+    const order = s.units.filter((x) => x.owner === p.id).sort((a, b) => Number(isBoat(b)) - Number(isBoat(a)));
+    for (const u of order) {
       if (!s.units.includes(u) || u.moves <= 1e-6 || u.job) continue;
-      if (u.kind === 'seeder') actSeeder(s, u, ev);
+      if (isBoat(u)) actBoat(s, u, ev);
+      else if (u.aboard >= 0) continue; // riding: the boat takes it where it goes
+      else if (u.kind === 'seeder') actSeeder(s, u, ev);
       else if (u.kind === 'scout') actScout(s, u, ev);
       else if (u.kind === 'gardener') actGardener(s, u, ev);
       else if (isFighter(u)) actFighter(s, u, ev);
     }
   }
   return ev;
+}
+
+// ---------------------------------------------------------------- war over the water
+
+/** Fighters on land (boats do not guard cities or march). */
+const landFighter = (u: Unit): boolean => isFighter(u) && !isBoat(u);
+
+interface WarPlan {
+  /** Your city it wants (the nearest one it has seen), or null. */
+  target: City | null;
+  /** Can its beans walk there? */
+  byLand: boolean;
+  /** Its harbour where an army gathers for a boat, or null. */
+  pickup: City | null;
+  /** The land the target stands on (beans there march on it). */
+  area: Uint8Array | null;
+}
+const plans = new Map<number, WarPlan>();
+
+/** Land tiles a bean can walk to from `from` (any people's units ignored). */
+function landArea(s: GameState, from: number): Uint8Array {
+  const seen = new Uint8Array(s.w * s.h);
+  const queue = [from];
+  seen[from] = 1;
+  while (queue.length) {
+    const cur = queue.pop()!;
+    for (const j of neighbors(cur, s.w, s.h)) {
+      if (seen[j] || !canStand(s, j)) continue;
+      seen[j] = 1;
+      queue.push(j);
+    }
+  }
+  return seen;
+}
+
+function planWar(s: GameState, r: number): WarPlan {
+  const own = s.cities.filter((c) => c.owner === r);
+  const home = own.find((c) => c.capital && c.orig === r) ?? own[0];
+  if (!home || !atWar(s, r, 0)) return { target: null, byLand: true, pickup: null, area: null };
+  const seen = s.players[r].seen;
+  const target = s.cities.filter((c) => c.owner === 0 && seen[c.at]).sort((a, b) => tileDist(a.at, home.at, s.w) - tileDist(b.at, home.at, s.w))[0] ?? null;
+  if (!target) return { target: null, byLand: true, pickup: null, area: null };
+  const area = landArea(s, target.at);
+  if (area[home.at]) return { target, byLand: true, pickup: null, area };
+  const mine = landArea(s, home.at);
+  const pickup = own.filter((c) => byWater(s, c.at) && mine[c.at]).sort((a, b) => tileDist(a.at, target.at, s.w) - tileDist(b.at, target.at, s.w))[0] ?? null;
+  return { target, byLand: false, pickup, area };
+}
+
+/** The best transport its people can build: a Steam boat if it knows how, else a Canoe. */
+function transportFor(opts: BuildId[]): UnitKind | null {
+  return opts.includes('steamer') ? 'steamer' : opts.includes('canoe') ? 'canoe' : null;
+}
+
+/** Guards in cities with work to spare become the newest of their line. */
+function upgradeGuards(s: GameState, r: number): void {
+  for (const u of s.units.filter((x) => x.owner === r && landFighter(x) && x.fortified)) {
+    const c = cityAt(s, u.at);
+    if (!c || c.owner !== r || (c.build && isWonder(c.build))) continue;
+    if (upgrade(s, u)) u.fortified = true;
+  }
+}
+
+/** Water tiles next to the target's land, nearest to the target first (the army walks the rest). */
+function landings(s: GameState, target: number, area: Uint8Array): number[] {
+  return within(target, 9, s.w, s.h)
+    .filter((j) => isWater(s, j) && neighbors(j, s.w, s.h).some((k) => area[k]))
+    .sort((a, b) => tileDist(a, target, s.w) - tileDist(b, target, s.w) || a - b)
+    .slice(0, 8);
+}
+
+function actBoat(s: GameState, b: Unit, ev: TurnEvent[]): void {
+  const r = b.owner, plan = plans.get(r);
+  const riders = passengers(s, b);
+  // a fighting boat hits enemy boats in reach when the odds are good
+  if (isFighter(b) && atWar(s, r, 0)) {
+    const prey = within(b.at, 1, s.w, s.h).filter((j) => isWater(s, j) && defenderAt(s, j, r)?.owner === 0 && inRange(s, b, j))
+      .map((j) => ({ j, p: winChance(s, b, j) })).sort((x, y) => y.p - x.p)[0];
+    if (prey && prey.p >= mind(r).odds) {
+      const f = fight(s, b, prey.j);
+      if (f) ev.push({ kind: 'fight', city: -1, owner: r, at: prey.j, fight: f });
+      return;
+    }
+  }
+  const harbour = () => s.cities.filter((c) => c.owner === r && byWater(s, c.at)).sort((x, y) => tileDist(x.at, b.at, s.w) - tileDist(y.at, b.at, s.w))[0];
+  if (!plan?.target || plan.byLand) {
+    // nothing to carry: home to the nearest harbour (the beans step off there)
+    const h = harbour();
+    if (h && b.at !== h.at) {
+      b.goal = h.at;
+      walkToGoal(s, b, ev);
+    }
+    return;
+  }
+  const target = plan.target.at;
+  const army = s.units.filter((o) => o.owner === r && landFighter(o) && o.aboard < 0 && !o.fortified).length;
+  if (riders.length && (riders.length >= (UNITS[b.kind].carries ?? 1) || riders.length >= 2 || army === 0)) {
+    // sail to a landing next to your city, then put the beans ashore
+    const spot = landings(s, target, plan.area!).find((j) => j === b.at || (!s.units.some((o) => o.at === j && o.owner !== r) && findPath(s, b, j)));
+    if (spot === undefined) return;
+    if (b.at !== spot) {
+      b.goal = spot;
+      walkToGoal(s, b, ev);
+    }
+    if (b.at === spot) {
+      for (const p of riders) {
+        const shore = neighbors(b.at, s.w, s.h).filter((k) => plan.area![k] && canEnter(s, p, k))
+          .sort((x, y) => tileDist(x, target, s.w) - tileDist(y, target, s.w))[0];
+        if (shore !== undefined && p.moves > 1e-6) step(s, p, shore, ev);
+      }
+    }
+    return;
+  }
+  // wait by the harbour where the army gathers
+  const pickup = plan.pickup;
+  if (!pickup) return;
+  const wait = neighbors(pickup.at, s.w, s.h).filter((j) => isWater(s, j) && (j === b.at || canEnter(s, b, j)))
+    .sort((x, y) => tileDist(x, target, s.w) - tileDist(y, target, s.w))[0];
+  if (wait !== undefined && b.at !== wait) {
+    b.goal = wait;
+    walkToGoal(s, b, ev);
+  }
 }
 
 // ---------------------------------------------------------------- what it thinks of you
@@ -135,7 +263,7 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
 // ---------------------------------------------------------------- cities
 
 function bestFighter(opts: BuildId[], role: 'attack' | 'defense'): UnitKind | null {
-  const k = opts.filter((o): o is UnitKind => isUnit(o) && !UNITS[o].civil)
+  const k = opts.filter((o): o is UnitKind => isUnit(o) && !UNITS[o].civil && !UNITS[o].sea)
     .sort((a, b) => UNITS[b][role] - UNITS[a][role] || UNITS[a].cost - UNITS[b].cost)[0];
   return k ?? null;
 }
@@ -153,7 +281,7 @@ function chooseBuild(s: GameState, c: City): BuildId | null {
   const r = c.owner, m = mind(r);
   const mine = s.units.filter((u) => u.owner === r);
   // fighters it has, and fighters its cities are already making
-  const fighters = [...mine.filter(isFighter), ...s.cities.filter((x) => x.owner === r && x.build && isUnit(x.build) && !UNITS[x.build].civil)];
+  const fighters = [...mine.filter(landFighter), ...s.cities.filter((x) => x.owner === r && x.build && isUnit(x.build) && !UNITS[x.build].civil && !UNITS[x.build].sea)];
   const n = s.cities.filter((x) => x.owner === r).length;
   const war = atWar(s, r, 0);
   // never more fighters than it needs: no crowds
@@ -161,6 +289,13 @@ function chooseBuild(s: GameState, c: City): BuildId | null {
   const opts = buildOptions(s, c);
   const here = fighters.filter((u) => u.at === c.at).length;
   if (here < guardsFor(c) && fighters.length < cap) return bestFighter(opts, 'defense');
+  // an army over the water needs a boat, built in the harbour where the army gathers
+  const plan = plans.get(r);
+  if (war && plan && !plan.byLand && plan.pickup === c) {
+    const boats = mine.filter(isBoat).length + s.cities.filter((x) => x.owner === r && x.build && isUnit(x.build) && UNITS[x.build].sea).length;
+    const ship = transportFor(opts);
+    if (!boats && ship) return ship;
+  }
   if (war && fighters.length < cap) return bestFighter(opts, 'attack');
   const seeders = mine.filter((u) => u.kind === 'seeder').length;
   if (c.size >= 2 && seeders === 0 && n < m.cities && siteFor(s, r, c.at) >= 0) return 'seeder';
@@ -327,7 +462,7 @@ function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
 function actFighter(s: GameState, u: Unit, ev: TurnEvent[]): void {
   const r = u.owner, m = mind(r);
   const own = s.cities.filter((c) => c.owner === r);
-  const guards = (c: City) => s.units.filter((o) => o.owner === r && isFighter(o) && o.at === c.at).length;
+  const guards = (c: City) => s.units.filter((o) => o.owner === r && landFighter(o) && o.at === c.at).length;
   const war = atWar(s, r, 0);
   const here = cityAt(s, u.at);
 
@@ -354,6 +489,18 @@ function actFighter(s: GameState, u: Unit, ev: TurnEvent[]): void {
     u.goal = short.at;
     walkToGoal(s, u, ev);
     if (u.at === short.at) u.fortified = true;
+    return;
+  }
+  const plan = plans.get(r);
+  if (war && plan && !plan.byLand && !plan.area?.[u.at]) {
+    // your cities are over the water: gather at the harbour and step into a boat
+    if (!plan.pickup) { u.fortified = true; return; }
+    const boat = neighbors(u.at, s.w, s.h).find((j) => isWater(s, j) && boatAt(s, r, j));
+    if (boat !== undefined) { step(s, u, boat, ev); return; }
+    if (u.at !== plan.pickup.at) {
+      u.goal = plan.pickup.at;
+      walkToGoal(s, u, ev);
+    }
     return;
   }
   if (war) {

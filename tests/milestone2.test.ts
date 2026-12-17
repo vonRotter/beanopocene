@@ -163,9 +163,10 @@ describe('saves', () => {
     for (const t of old.tiles) { delete t.imp; delete t.road; }
     for (const p of old.players) { delete p.known; delete p.research; delete p.ideas; delete p.dip; }
     for (const c of old.cities) { delete c.blds; delete c.orig; delete c.wonders; }
-    for (const u of old.units) delete u.job;
+    for (const u of old.units) { delete u.job; delete u.aboard; }
     const m = migrate(old)!;
-    expect(m.v).toBe(5);
+    expect(m.v).toBe(6);
+    expect(m.units.every((u) => u.aboard === -1)).toBe(true);
     expect(m.over).toBeNull();
     expect(m.cities[0].wonders).toEqual([]);
     expect(m.health).toBe(100);

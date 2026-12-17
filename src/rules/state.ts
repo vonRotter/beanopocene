@@ -73,7 +73,7 @@ export interface City {
 }
 
 export interface GameState {
-  v: 5;
+  v: 6;
   /** The planet's health, 100 (fresh) to 0 (see planet.ts). */
   health: number;
   /** The last health stage announced (0 to 3). */

@@ -5,10 +5,10 @@
 // Units that never fight (Seeders, Scouts, Gardeners) run home when a fighter steps onto them.
 
 import { atWar } from './diplomacy';
-import { tileDist } from './hex';
+import { neighbors, tileDist } from './hex';
 import { roll } from './rng';
 import type { City, GameState } from './state';
-import { UNITS, type Unit, type UnitKind } from './units';
+import { isBoat, UNITS, type Unit, type UnitKind } from './units';
 
 /** Health lost by the loser of a round. */
 export const DAMAGE = 3;
@@ -34,20 +34,30 @@ export function defenseOf(s: GameState, d: Unit): number {
   return v;
 }
 
-/** The unit that defends a tile against a people: its best fighter, or none. */
+const water = (s: GameState, i: number): boolean => ['coast', 'ocean'].includes(s.tiles[i].t);
+
+/** The unit that defends a tile against a people: its best fighter, or none (at sea only a fighting boat defends;
+ * beans riding in boats do not). */
 export function defenderAt(s: GameState, at: number, against: number): Unit | undefined {
-  const here = s.units.filter((u) => u.at === at && u.owner !== against && isFighter(u));
+  const here = s.units.filter((u) => u.at === at && u.owner !== against && isFighter(u) && u.aboard < 0);
   return here.sort((a, b) => defenseOf(s, b) * b.hp - defenseOf(s, a) * a.hp || a.id - b.id)[0];
 }
 
-/** Can this unit fight something on tile `at` from where it stands (next to it, or a Slinger two away)? */
+/**
+ * Can this unit fight something on tile `at` from where it stands? Next to it, or two away for a thrower. Beans
+ * cannot fight boats at sea except by throwing; a boat fights boats, and fires at the shore.
+ */
 export function inRange(s: GameState, u: Unit, at: number): boolean {
   if (!isFighter(u)) return false;
   const d = tileDist(u.at, at, s.w);
-  return d === 1 || (d === 2 && u.kind === 'slinger');
+  if (d === 2 && UNITS[u.kind].range === 2) return true;
+  if (d !== 1) return false;
+  return isBoat(u) || !water(s, at);
 }
 
-export const isThrow = (s: GameState, u: Unit, at: number): boolean => u.kind === 'slinger' && tileDist(u.at, at, s.w) === 2;
+/** A throw (it cannot be lost: three rounds that only hurt): from two tiles away, or a boat firing at the shore. */
+export const isThrow = (s: GameState, u: Unit, at: number): boolean =>
+  (UNITS[u.kind].range === 2 && tileDist(u.at, at, s.w) === 2) || (isBoat(u) && !water(s, at));
 
 const choose = (n: number, k: number): number => {
   let r = 1;
@@ -115,8 +125,8 @@ export function fight(s: GameState, a: Unit, at: number): Fight | null {
     attacker: { id: a.id, owner: a.owner, kind: a.kind, hp: a.hp },
     defender: { id: d.id, owner: d.owner, kind: d.kind, hp: d.hp },
   };
-  if (won) s.units = s.units.filter((u) => u !== d);
-  else if (!thrown) s.units = s.units.filter((u) => u !== a);
+  if (won) sink(s, d);
+  else if (!thrown) sink(s, a);
   a.moves = 0;
   a.fortified = false;
   a.goal = -1;
@@ -124,9 +134,30 @@ export function fight(s: GameState, a: Unit, at: number): Fight | null {
   return out;
 }
 
-/** Sends a unit to its people's nearest city (not `except`); with no city to go to, it is gone. */
+/** A beaten unit is gone; the beans in a beaten boat swim home. */
+function sink(s: GameState, u: Unit): void {
+  for (const p of s.units.filter((o) => o.aboard === u.id)) sendHome(s, p);
+  s.units = s.units.filter((o) => o !== u);
+}
+
+/** Sends a unit to its people's nearest city (not `except`; a boat only to a city by the water, with the beans in
+ * it); with no city to go to, it is gone. */
 export function sendHome(s: GameState, u: Unit, except = -1): boolean {
-  const home = s.cities.filter((c) => c.owner === u.owner && c.id !== except).sort((a, b) => tileDist(a.at, u.at, s.w) - tileDist(b.at, u.at, s.w))[0];
+  const harbour = (at: number) => !isBoat(u) || neighbors(at, s.w, s.h).some((j) => water(s, j));
+  const home = s.cities.filter((c) => c.owner === u.owner && c.id !== except && harbour(c.at))
+    .sort((a, b) => tileDist(a.at, u.at, s.w) - tileDist(b.at, u.at, s.w))[0];
+  if (!home) {
+    for (const p of s.units.filter((o) => o.aboard === u.id)) sendHome(s, p, except);
+    s.units = s.units.filter((o) => o !== u);
+    return false;
+  }
+  for (const p of s.units.filter((o) => o.aboard === u.id)) {
+    p.at = home.at;
+    p.aboard = -1;
+    p.goal = -1;
+    p.moves = 0;
+  }
+  u.aboard = -1;
   if (!home) {
     s.units = s.units.filter((o) => o !== u);
     return false;

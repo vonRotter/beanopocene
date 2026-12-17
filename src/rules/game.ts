@@ -12,7 +12,7 @@ import { holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, t
 import type { BuildId, City, GameState, Player } from './state';
 import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
-import { UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
+import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
 
 export const CITY_NAMES = [
   'Beanford', 'Podwick', 'Sprout Hollow', 'Lentil Rock', 'Greenpod', 'Chickpea Cross', 'Mungmoor', 'Pintopool',
@@ -42,7 +42,7 @@ export const EAT = 2;
 export function newGame(seed: number, me: { leader: string; color: number }): GameState {
   const world = generate(seed);
   const s: GameState = {
-    v: 5, over: null, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
+    v: 6, over: null, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
   };
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
@@ -68,7 +68,7 @@ export function newGame(seed: number, me: { leader: string; color: number }): Ga
 }
 
 export function addUnit(s: GameState, owner: number, kind: UnitKind, at: number): Unit {
-  const u: Unit = { id: s.nextId++, owner, kind, at, moves: 0, hp: 10, fortified: false, skip: false, goal: -1, job: null };
+  const u: Unit = { id: s.nextId++, owner, kind, at, moves: 0, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 };
   u.moves = maxMoves(s, u);
   s.units.push(u);
   return u;
@@ -83,33 +83,58 @@ export function canStand(s: GameState, i: number): boolean {
   return d.land && d.move > 0;
 }
 
+export const isWater = (s: GameState, i: number): boolean => !TERRAIN[s.tiles[i].t].land;
+
+/** A city with water next to it (a harbour: it builds boats, and boats come in). */
+export const byWater = (s: GameState, at: number): boolean => neighbors(at, s.w, s.h).some((j) => isWater(s, j));
+
+/** Beans riding in a boat. */
+export const passengers = (s: GameState, boat: Unit): Unit[] => s.units.filter((o) => o.aboard === boat.id);
+
+/** A boat of this people on tile i with room for one more bean, if any. */
+export function boatAt(s: GameState, owner: number, i: number): Unit | undefined {
+  return s.units.find((b) => b.at === i && b.owner === owner && isBoat(b) && passengers(s, b).length < (UNITS[b.kind].carries ?? 0));
+}
+
 /**
  * Can this unit step into tile i (ignoring moves left)? Not onto another people's fighters (that is a fight), and
  * not into another people's city, except a fighter at war: onto units that never fight (they run home) and into
- * an empty city (it is taken).
+ * an empty city (it is taken). Boats go on water and into their own harbours; beans go onto water only into one of
+ * their own boats with room. Beans riding in a boat do not fight at sea.
  */
 export function canEnter(s: GameState, u: Unit, i: number): boolean {
-  if (!canStand(s, i)) return false;
-  const others = s.units.filter((o) => o.at === i && o.owner !== u.owner);
   const c = cityAt(s, i);
+  if (isBoat(u)) {
+    if (!isWater(s, i) && !(c && c.owner === u.owner && byWater(s, i))) return false;
+  } else if (isWater(s, i)) {
+    if (!boatAt(s, u.owner, i) || s.units.some((o) => o.at === i && o.owner !== u.owner)) return false;
+    return true;
+  } else if (!canStand(s, i)) return false;
+  const others = s.units.filter((o) => o.at === i && o.owner !== u.owner);
   if (!others.length && (!c || c.owner === u.owner)) return true;
   const owner = others[0]?.owner ?? c!.owner;
   if (!isFighter(u) || !atWar(s, u.owner, owner)) return false;
-  return others.every((o) => !isFighter(o));
+  if (isBoat(u) && c) return false; // boats never take cities
+  return others.every((o) => !isFighter(o) || o.aboard >= 0);
 }
 
 /** A road, or a city (cities count as roads). */
 export const hasRoad = (s: GameState, i: number): boolean => s.tiles[i].road || !!cityAt(s, i);
 
-/** Moves it costs to step from one tile to the next: a third of a move along a road, else the ground's cost. */
-export function moveCost(s: GameState, from: number, to: number): number {
+/** Moves it costs to step from one tile to the next: a third of a move along a road, else the ground's cost. Water
+ * (and a boat's step into its harbour, and a bean's step into a boat) costs one. */
+export function moveCost(s: GameState, from: number, to: number, u?: Unit): number {
+  if ((u && isBoat(u)) || isWater(s, to)) return 1;
   return hasRoad(s, from) && hasRoad(s, to) ? 1 / 3 : TERRAIN[s.tiles[to].t].move;
 }
 
 /** A unit's moves each turn (Rails: one more on land). */
 export function maxMoves(s: GameState, u: Unit): number {
-  return UNITS[u.kind].moves + (s.players[u.owner]?.known.includes('rails') ? 1 : 0);
+  return UNITS[u.kind].moves + (!isBoat(u) && s.players[u.owner]?.known.includes('rails') ? 1 : 0);
 }
+
+/** Beans walk over water only by stepping into a boat at the end of a path, never through boats. */
+const through = (s: GameState, u: Unit, j: number, to: number): boolean => isBoat(u) || j === to || !isWater(s, j);
 
 /**
  * The cheapest path for a unit to tile `to` (tile indices after the start), or null. Steps that cost more than the
@@ -131,8 +156,8 @@ export function findPath(s: GameState, u: Unit, to: number): number[] | null {
     const cur = open.splice(bi, 1)[0];
     if (cur === to) break;
     for (const j of neighbors(cur, s.w, s.h)) {
-      if (!canEnter(s, u, j)) continue;
-      const c = cost[cur] + moveCost(s, cur, j);
+      if (!through(s, u, j, to) || !canEnter(s, u, j)) continue;
+      const c = cost[cur] + moveCost(s, cur, j, u);
       if (c < cost[j]) {
         cost[j] = c;
         from[j] = cur;
@@ -152,7 +177,7 @@ export function pathTurns(s: GameState, u: Unit, path: number[]): number[] {
   let left = u.moves, turn = 1, prev = u.at;
   return path.map((i) => {
     if (left <= 1e-6) { turn++; left = full; }
-    left -= moveCost(s, prev, i);
+    left -= moveCost(s, prev, i, u);
     prev = i;
     return turn;
   });
@@ -166,9 +191,11 @@ export function reachable(s: GameState, u: Unit): number[] {
     const cur = queue.shift()!;
     const left = best.get(cur)!;
     if (left <= 1e-6) continue;
+    // a bean that stepped into a boat stops there
+    if (cur !== u.at && !isBoat(u) && isWater(s, cur)) continue;
     for (const j of neighbors(cur, s.w, s.h)) {
       if (!canEnter(s, u, j)) continue;
-      const after = left - moveCost(s, cur, j);
+      const after = left - moveCost(s, cur, j, u);
       const lv = Math.max(0, after);
       if (!best.has(j) || best.get(j)! < lv) {
         best.set(j, lv);
@@ -186,13 +213,22 @@ export function reachable(s: GameState, u: Unit): number[] {
  */
 export function step(s: GameState, u: Unit, to: number, ev: TurnEvent[] = []): boolean {
   if (u.moves <= 1e-6 || !neighbors(u.at, s.w, s.h).includes(to) || !canEnter(s, u, to)) return false;
-  const cost = moveCost(s, u.at, to);
+  const cost = moveCost(s, u.at, to, u);
   for (const o of s.units.filter((x) => x.at === to && x.owner !== u.owner)) {
+    if (!s.units.includes(o)) continue;
     const home = sendHome(s, o, cityAt(s, to)?.id ?? -1);
     ev.push({ kind: 'sentHome', city: -1, owner: o.owner, unit: o.kind, at: to, other: u.owner, gone: !home });
   }
   const c = cityAt(s, to);
   if (c && c.owner !== u.owner) takeCity(s, c, u.owner, ev);
+  if (isBoat(u)) {
+    // the beans in it come along; in a harbour they step off
+    for (const p of passengers(s, u)) {
+      p.at = to;
+      p.fortified = false;
+      if (!isWater(s, to)) p.aboard = -1;
+    }
+  } else u.aboard = isWater(s, to) ? boatAt(s, u.owner, to)!.id : -1;
   u.at = to;
   u.moves = Math.max(0, u.moves - cost);
   if (u.moves < 1e-6) u.moves = 0;
@@ -307,8 +343,6 @@ export function cityTileYield(s: GameState, owner: number, i: number): Yield {
   return y;
 }
 
-/** A city with water next to it. */
-export const byWater = (s: GameState, at: number): boolean => neighbors(at, s.w, s.h).some((j) => !TERRAIN[s.tiles[j].t].land);
 
 /**
  * What the city's own tile gives: its ground plus 1 food, 1 work and 1 idea (at least 2 food and 1 work), and one more
@@ -400,7 +434,7 @@ export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build
 export function buildOptions(s: GameState, c: City): BuildId[] {
   const known = s.players[c.owner].known;
   return [
-    ...UNIT_ORDER.filter((k) => unitUnlocked(known, k)),
+    ...UNIT_ORDER.filter((k) => unitUnlocked(known, k) && (!UNITS[k].sea || byWater(s, c.at))),
     ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b)),
     ...wondersOpen(s, c.owner),
   ];
@@ -599,6 +633,41 @@ export function endTurn(s: GameState): TurnEvent[] {
   return ev;
 }
 
+// ---------------------------------------------------------------- upgrades
+
+/** What an old fighter can become: the furthest unit along its line that its people know, or null. */
+export function upgradeOf(s: GameState, u: Unit): UnitKind | null {
+  const known = s.players[u.owner].known;
+  let best: UnitKind | null = null;
+  for (let k = UNITS[u.kind].next; k; k = UNITS[k].next) if (unitUnlocked(known, k)) best = k;
+  return best;
+}
+
+/** Work it takes from the city: the new unit's cost, less half of the old one's. */
+export const upgradeCost = (from: UnitKind, to: UnitKind): number => UNITS[to].cost - Math.floor(UNITS[from].cost / 2);
+
+/** Why it cannot be upgraded now, or null. */
+export function upgradeProblem(s: GameState, u: Unit): string | null {
+  const to = upgradeOf(s, u);
+  if (!to) return 'noUpgrade';
+  const c = cityAt(s, u.at);
+  if (!c || c.owner !== u.owner) return 'notInCity';
+  if (u.moves <= 1e-6) return 'noMoves';
+  if (c.work < upgradeCost(u.kind, to)) return 'noWork';
+  return null;
+}
+
+/** Turns an old fighter into the newest of its line, with work from the city it stands in (it uses its turn). */
+export function upgrade(s: GameState, u: Unit): boolean {
+  if (upgradeProblem(s, u)) return false;
+  const to = upgradeOf(s, u)!, c = cityAt(s, u.at)!;
+  c.work -= upgradeCost(u.kind, to);
+  u.kind = to;
+  u.moves = 0;
+  u.fortified = false;
+  return true;
+}
+
 /** A city finishes a wonder: it is its people's now, every other city building it stops (keeping its work), and the
  * Story Tree gives a tech. */
 function finishWonder(s: GameState, c: City, w: WonderKind, ev: TurnEvent[]): void {
@@ -689,5 +758,9 @@ export function migrate(raw: unknown): GameState | null {
     s.over ??= null;
     (s as { v: number }).v = 5;
   }
-  return s.v === 5 ? s : null;
+  if ((s.v as number) === 5) {
+    for (const u of s.units) u.aboard ??= -1;
+    (s as { v: number }).v = 6;
+  }
+  return s.v === 6 ? s : null;
 }
