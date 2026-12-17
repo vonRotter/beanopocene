@@ -3,9 +3,11 @@
 // people spread fast and take chances. The rivals see only what they have seen, and they keep the peace with each
 // other. They have the same rules as you, except for the level (newGame's RIVAL_PACE): easy rivals make three
 // quarters of the work and ideas and never start a war (they fight back), hard ones make a quarter more and start
-// with some ideas and work.
+// with some ideas and work. Each researches by its own liking (LIKES), and now and then asks you for something
+// (asks.ts).
 
 import { landOwners } from './borders';
+import { checkPromise, makeAsk, type Sense } from './asks';
 import type { BuildingKind } from './buildings';
 import { defenderAt, fight, inRange, isFighter, isThrow, winChance } from './combat';
 import { addMood, atWar, declareWar, power, remember, stance } from './diplomacy';
@@ -15,7 +17,8 @@ import {
 } from './game';
 import { neighbors, tileDist, within } from './hex';
 import { roll } from './rng';
-import type { BuildId, City, GameState } from './state';
+import type { BuildId, City, GameState, ThreatWhy } from './state';
+import { available, TECH_IDS, TECHS, type TechId } from './techs';
 import { tileYield } from './terrain';
 import { isBoat, UNITS, type Unit, type UnitKind } from './units';
 import { isWonder, type WonderKind } from './wonders';
@@ -58,6 +61,7 @@ export function rivalsAct(s: GameState): TurnEvent[] {
     if (p.human || !p.alive) continue;
     introduce(s, p.id);
     think(s, p.id, ev);
+    if (!p.research) p.research = chooseResearch(s, p.id);
     plans.set(p.id, planWar(s, p.id));
     upgradeGuards(s, p.id);
     for (const c of s.cities.filter((x) => x.owner === p.id)) {
@@ -216,9 +220,56 @@ export function introduce(s: GameState, r: number): void {
   }
 }
 
+/** Its fighters' strength: the attack and defence of each. */
+export function army(s: GameState, r: number): number {
+  let n = 0;
+  for (const u of s.units) if (u.owner === r && isFighter(u)) n += UNITS[u.kind].attack + UNITS[u.kind].defense;
+  return n;
+}
+
+/** Your cities this close to one of its cities are "near its border". */
+export const BORDER = 5;
+
+/** It knows no place left to settle (and no Seeder of its is on the way to one). */
+export function hungry(s: GameState, r: number): boolean {
+  const own = s.cities.filter((c) => c.owner === r);
+  if (!own.length || s.units.some((u) => u.owner === r && u.kind === 'seeder' && u.goal >= 0)) return false;
+  return own.every((c) => siteFor(s, r, c.at) < 0);
+}
+
+/** What a rival makes of you: its army, your guard near its border, and whether it has land left. */
+export function sense(s: GameState, r: number): Sense {
+  const own = s.cities.filter((c) => c.owner === r);
+  const near = s.cities.filter((c) => c.owner === 0 && own.some((o) => tileDist(o.at, c.at, s.w) <= BORDER));
+  let guard: number | null = null;
+  if (near.length) {
+    guard = 2 * near.length;
+    for (const u of s.units) {
+      if (u.owner === 0 && landFighter(u) && near.some((c) => tileDist(c.at, u.at, s.w) <= 2)) guard += UNITS[u.kind].attack + UNITS[u.kind].defense;
+    }
+  }
+  return { army: army(s, r), guard, hungry: mind(r).bold > 0 && s.turn >= 30 && hungry(s, r) };
+}
+
+/** How much stronger than your guard near its border its army must be, for each reason to threaten (and then to go
+ * to war): half again for "you look weak", a quarter when it has no land or you said no to it. */
+export const THREAT_EDGE: Record<ThreatWhy, number> = { weak: 1.5, land: 1.25, no: 1.25 };
+/** Each turn the reason holds, the chance it threatens: its boldness, twice over. */
+const threatChance = (m: Mind): number => 2 * m.bold;
+
+/** Does the reason for a threat hold now? */
+export function threatHolds(k: Sense, why: ThreatWhy): boolean {
+  if (k.guard === null || k.army < THREAT_EDGE[why] * k.guard) return false;
+  return why !== 'land' || k.hungry;
+}
+
 function think(s: GameState, r: number, ev: TurnEvent[]): void {
   const d = stance(s, r), m = mind(r);
   if (!s.players[0].alive || !met(s, r).includes(0)) return;
+  // an ask you never answered (the game was closed) is let go
+  if (d.open && s.turn - d.open.turn >= 2) d.open = null;
+  const done = checkPromise(s, r);
+  if (done) ev.push({ kind: 'askDone', city: -1, owner: r, ask: done.id, kept: done.how === 'void' ? undefined : done.how === 'kept' });
   if (!d.war) {
     const land = landOwners(s);
     const soldiers = s.units.some((u) => u.owner === 0 && isFighter(u) && land[u.at] === r);
@@ -233,27 +284,47 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
       // quiet years mend things, and a deal keeps them warm
       if (d.mood < (d.deal ? 4 : 2)) addMood(s, r, 1);
     }
-    // a war for being stronger comes with a threat first, and only if it is still stronger some turns later.
-    // A Green Pact holds that back: only real anger breaks it.
-    const stronger = !d.pact && s.turn >= 40 && power(s, r) >= 1.5 * power(s, 0);
-    const threatened = d.notes.some((n) => n.key === 'threat' && s.turn - n.turn >= 8 && s.turn - n.turn <= 20);
-    // easy rivals never start a war (or threaten one): they grumble, but only you can begin one
+    // A war comes with a threat first, and only if the reason still holds 8 to 20 turns later: it is much stronger
+    // than your fighters near its border, it has no land left and your cities stand in the way, or you said no to
+    // one of its asks. A Green Pact holds that back (only real anger breaks it), and so does a gift it asked for.
+    // Easy rivals never threaten or start a war: they grumble, but only you can begin one.
+    const k = sense(s, r);
     const mayStart = s.level !== 'easy';
-    if (mayStart && stronger && !threatened && !d.notes.some((n) => n.key === 'threat' && s.turn - n.turn <= 20) && roll(s) < m.bold) {
-      remember(s, r, 'threat');
-      ev.push({ kind: 'threat', city: -1, owner: r });
+    if (mayStart && !d.threat && !d.pact && s.turn >= 40 && s.turn >= d.calm && m.bold > 0) {
+      const why: ThreatWhy | null = threatHolds(k, 'land') ? 'land' : threatHolds(k, 'weak') ? 'weak' : null;
+      if (why && roll(s) < threatChance(m)) {
+        d.threat = { turn: s.turn, why };
+        remember(s, r, why === 'land' ? 'threatLand' : 'threat');
+        ev.push({ kind: 'threat', city: -1, owner: r, why });
+      }
     }
-    if (mayStart && (d.mood <= m.warMood || (stronger && threatened)) && s.turn - d.since >= 10) {
+    const due = !!d.threat && s.turn - d.threat.turn >= 8 && !d.pact && threatHolds(k, d.threat.why);
+    if (mayStart && (d.mood <= m.warMood || due) && s.turn - d.since >= 10) {
+      const why = due ? d.threat!.why : undefined;
+      d.threat = null;
       declareWar(s, r, false);
-      ev.push({ kind: 'war', city: -1, owner: r });
-    } else if (!d.pact && s.turn - d.asked >= 25 && s.turn >= 30 && d.notes.filter((n) => n.key === 'pactNo').length < 2) {
+      ev.push({ kind: 'war', city: -1, owner: r, why });
+      return;
+    }
+    if (d.threat && s.turn - d.threat.turn > 20) {
+      // you stood firm (or it changed its mind): it backs down
+      d.threat = null;
+      ev.push({ kind: 'backDown', city: -1, owner: r });
+    }
+    if (!d.pact && s.turn - d.asked >= 25 && s.turn >= 30 && d.notes.filter((n) => n.key === 'pactNo').length < 2) {
       // a Green Pact: the Lima League offers one to a friend once the planet starts to suffer; the Fava Folk only
       // when the haze is plain to see. Told no twice, it stops asking (you can still ask).
       const willing = m.green ? d.mood >= 1 && s.health < 95 : s.health < 50 && d.mood >= 0;
       if (willing) {
         d.asked = s.turn;
         ev.push({ kind: 'pactOffer', city: -1, owner: r });
+        return;
       }
+    }
+    // an ask, on a turn it has nothing else to say
+    if (!ev.some((e) => e.owner === r)) {
+      const a = makeAsk(s, r, k);
+      if (a) ev.push({ kind: 'ask', city: -1, owner: r, ask: a.id });
     }
   } else if (s.turn - d.since >= 8 && s.turn - d.asked >= 10) {
     const losing = power(s, r) < 0.8 * power(s, 0) || !s.cities.some((c) => c.owner === r && c.orig === r && c.capital);
@@ -262,6 +333,36 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
       ev.push({ kind: 'peaceOffer', city: -1, owner: r });
     }
   }
+}
+
+// ---------------------------------------------------------------- research
+
+/** What each rival likes to learn (more is liked more): Lady Lima books, medicine, and clean power; Old Fava bronze,
+ * steam, and Factories, and anything else that makes work. A step on the way to a liked tech is liked a little too. */
+export const LIKES: Record<number, Partial<Record<TechId, number>>> = {
+  1: { farming: 1, letters: 3, press: 1, medicine: 3, windsun: 3, recycling: 1, living: 2 },
+  2: { stone: 1, bronze: 3, iron: 1, steam: 3, factories: 2, rails: 1, windsun: 2 },
+};
+/** Now and then a rival follows its curiosity: the cheapest tech, whatever it likes. */
+export const CURIOUS = 0.15;
+
+/** How much a rival likes a tech: its own liking, or most of the liking of something it leads to. */
+function liking(r: number, id: TechId, memo = new Map<TechId, number>()): number {
+  const known = memo.get(id);
+  if (known !== undefined) return known;
+  let v = LIKES[r]?.[id] ?? 0;
+  for (const t of TECH_IDS) if (TECHS[t].needs.includes(id)) v = Math.max(v, 0.6 * liking(r, t, memo));
+  memo.set(id, v);
+  return v;
+}
+
+/** The rival's next research: cheap and liked techs first, with a little chance (seeded), so games differ. */
+export function chooseResearch(s: GameState, r: number): TechId | null {
+  const open = available(s.players[r].known);
+  if (!open.length) return null;
+  const curious = roll(s) < CURIOUS, memo = new Map<TechId, number>();
+  return open.map((t) => ({ t, v: (TECHS[t].cost * (0.6 + 0.8 * roll(s))) / (curious ? 1 : 1 + liking(r, t, memo)) }))
+    .sort((a, b) => a.v - b.v)[0].t;
 }
 
 // ---------------------------------------------------------------- cities

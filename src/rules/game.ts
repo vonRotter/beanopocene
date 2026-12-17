@@ -6,10 +6,10 @@ import { neighbors, tileDist, within } from './hex';
 import { landOwners } from './borders';
 import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
 import { isFighter, sendHome, type Fight } from './combat';
-import { atWar, breakPacts, deals, newStance } from './diplomacy';
+import { askFields, atWar, breakPacts, deals, newStance } from './diplomacy';
 import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn } from './planet';
 import { holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
-import type { BuildId, City, GameState, Level, Player } from './state';
+import type { AskId, BuildId, City, GameState, Level, Player, ThreatWhy } from './state';
 import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
@@ -538,7 +538,8 @@ export interface TurnEvent {
     | 'grew' | 'starved' | 'built' | 'needSize' | 'learned' | 'jobDone' | 'idle'
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
-    | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory';
+    | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory'
+    | 'ask' | 'askDone' | 'backDown';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -553,6 +554,12 @@ export interface TurnEvent {
   gone?: boolean;
   wonder?: WonderKind;
   how?: Victory;
+  /** A rival's ask (asks.ts): made ('ask'), or a promise kept or broken ('askDone'). */
+  ask?: AskId;
+  /** For 'askDone': the promise was kept (or the race won); false: broken (or lost); undefined: it came to nothing. */
+  kept?: boolean;
+  /** Why a rival threatens or goes to war. */
+  why?: ThreatWhy;
 }
 
 /** Ends the turn for everyone: work goes on, cities grow and build, research moves, units get their moves back. */
@@ -617,7 +624,8 @@ export function endTurn(s: GameState): TurnEvent[] {
   }
   for (const p of s.players) {
     p.ideas += ideas.get(p.id) ?? 0;
-    // rivals (no thinking of their own yet) research the cheapest tech they can
+    // the rivals choose their research by their own minds when they act (ai.ts); a rival that has not acted this
+    // turn (the rules on their own, as in tests) takes the cheapest tech it can
     if (!p.human && !p.research) p.research = available(p.known).sort((a, b) => TECHS[a].cost - TECHS[b].cost)[0] ?? null;
     if (p.research && p.ideas >= TECHS[p.research].cost) {
       p.ideas -= TECHS[p.research].cost;
@@ -780,6 +788,14 @@ export function migrate(raw: unknown): GameState | null {
     s.level ??= 'normal';
     s.help ??= -1;
     (s as { v: number }).v = 7;
+  }
+  // the rivals' asks and threats came within version 7: fill them in for any save without them (a threat it made
+  // before is kept, as a threat for being stronger)
+  for (const p of s.players) {
+    const d = p.dip;
+    if (!d || (d as Partial<typeof d>).asks) continue;
+    const threat = [...d.notes].reverse().find((n) => n.key === 'threat');
+    Object.assign(d, askFields(), { threat: threat && !d.war && s.turn - threat.turn <= 20 ? { turn: threat.turn, why: 'weak' } : null });
   }
   return s.v === 7 ? s : null;
 }
