@@ -341,7 +341,7 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
  * steam, and Factories, and anything else that makes work. A step on the way to a liked tech is liked a little too. */
 export const LIKES: Record<number, Partial<Record<TechId, number>>> = {
   1: { farming: 1, letters: 3, press: 1, medicine: 3, windsun: 3, recycling: 1, living: 2 },
-  2: { stone: 1, bronze: 3, iron: 1, steam: 3, factories: 2, rails: 1, windsun: 2 },
+  2: { stone: 1, bronze: 3, iron: 1, steam: 3, factories: 2, rails: 1, windsun: 3 },
 };
 /** Now and then a rival follows its curiosity: the cheapest tech, whatever it likes. */
 export const CURIOUS = 0.15;
