@@ -8,9 +8,10 @@ import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
 import { isFighter, sendHome, type Fight } from './combat';
 import { atWar, breakPacts, deals, newStance } from './diplomacy';
 import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn } from './planet';
-import { holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
+import { changedLand, droneSpots, DRONE_FORESTS, isProject, PROJECT_KINDS, PROJECTS, RIVER_ONCE, type ProjectKind } from './projects';
+import { CARE_HEALTH, holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
 import type { BuildId, City, GameState, Level, Player } from './state';
-import { available, buildingUnlocked, jobUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
+import { available, buildingUnlocked, jobUnlocked, projectUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
 
@@ -54,7 +55,7 @@ export function newGame(seed: number, me: { leader: string; color: number }, lev
   };
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
-    ({ id, people, leader, color, human, seen: new Array(n).fill(0), nextName: 0, alive: true, known: ['gathering'], research: null, ideas: 0 });
+    ({ id, people, leader, color, human, seen: new Array(n).fill(0), nextName: 0, alive: true, known: ['gathering'], research: null, ideas: 0, projects: [] });
   s.players.push(player(0, 'The Bean Folk', me.leader || 'You', me.color, true));
   RIVALS.forEach((rv, k) => s.players.push({ ...player(k + 1, rv.people, rv.leader, rv.color, false), dip: newStance(1) }));
 
@@ -81,6 +82,7 @@ export function newGame(seed: number, me: { leader: string; color: number }, lev
 
 export function addUnit(s: GameState, owner: number, kind: UnitKind, at: number): Unit {
   const u: Unit = { id: s.nextId++, owner, kind, at, moves: 0, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 };
+  if (kind === 'gardener') u.keep = true;
   u.moves = maxMoves(s, u);
   s.units.push(u);
   return u;
@@ -327,7 +329,7 @@ function foundCityAt(s: GameState, owner: number, at: number): City {
   p.nextName++;
   const city: City = {
     id: s.nextId++, owner, name, at, size: 1, food: 0, work: 0,
-    build: owner === 0 ? 'stick' : null, founded: s.turn, capital: !s.cities.some((c) => c.orig === owner), blds: [], wonders: [], orig: owner,
+    build: owner === 0 ? 'stick' : null, founded: s.turn, capital: !s.cities.some((c) => c.orig === owner), blds: [], wonders: [], orig: owner, retired: false,
   };
   s.cities.push(city);
   reveal(s, owner, at, 2);
@@ -433,7 +435,7 @@ export function turnsToGrow(s: GameState, c: City): number {
 
 export const isUnit = (id: BuildId): id is UnitKind => id in UNITS;
 export const buildCost = (id: BuildId): number =>
-  isUnit(id) ? UNITS[id].cost : isWonder(id) ? WONDERS[id].cost : BUILDINGS[id as BuildingKind].cost;
+  isUnit(id) ? UNITS[id].cost : isWonder(id) ? WONDERS[id].cost : isProject(id) ? PROJECTS[id].cost : BUILDINGS[id as BuildingKind].cost;
 
 /** Turns until a build is done (the current one by default). */
 export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build): number {
@@ -442,14 +444,82 @@ export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build
   return w > 0 ? Math.max(1, Math.ceil((buildCost(id) - c.work) / w)) : Infinity;
 }
 
-/** What a city can build now: units its people know, buildings it does not have yet, and wonders nobody has. */
+/** What a city can build now: units its people know, buildings it does not have yet (a retired Factory does not
+ * start again), wonders nobody has, and planet projects its people has not done and no other of its cities is
+ * building. */
 export function buildOptions(s: GameState, c: City): BuildId[] {
   const known = s.players[c.owner].known;
   return [
     ...UNIT_ORDER.filter((k) => unitUnlocked(known, k) && (!UNITS[k].sea || byWater(s, c.at))),
-    ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b)),
+    ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b) && !(b === 'factory' && c.retired)),
     ...wondersOpen(s, c.owner),
+    ...projectsOpen(s, c),
   ];
+}
+
+/** Planet projects this city can start: known, not done by its people, and not being built in another of its cities. */
+export function projectsOpen(s: GameState, c: City): ProjectKind[] {
+  const p = s.players[c.owner];
+  return PROJECT_KINDS.filter((k) => projectUnlocked(p.known, k) && !p.projects?.includes(k) &&
+    !s.cities.some((o) => o !== c && o.owner === c.owner && o.build === k));
+}
+
+// ---------------------------------------------------------------- planet projects and the Factory
+
+/** Tiles the people's cities work now (their fields stay fields). */
+function workedBy(s: GameState, owner: number): Set<number> {
+  const land = landOwners(s);
+  return new Set(s.cities.filter((c) => c.owner === owner).flatMap((c) => [c.at, ...cityWork(s, c, land).tiles]));
+}
+
+/** Seed Drones: the open land they would plant now from this city (at most DRONE_FORESTS tiles). */
+export const droneTiles = (s: GameState, c: City): number[] => droneSpots(s, c.owner, c.at, workedBy(s, c.owner)).slice(0, DRONE_FORESTS);
+
+/** A city finishes a project: its people has it now, and what it does at once happens (forests planted, land turned
+ * back, health). Returns the tiles it changed. */
+export function finishProject(s: GameState, c: City, k: ProjectKind): number[] {
+  const p = s.players[c.owner];
+  p.projects ??= [];
+  if (p.projects.includes(k)) return [];
+  const changed: number[] = [];
+  if (k === 'riverclean') {
+    for (const i of changedLand(s, c.owner)) {
+      const t = s.tiles[i];
+      t.t = t.was!;
+      delete t.was;
+      changed.push(i);
+    }
+    addHealth(s, RIVER_ONCE);
+  } else if (k === 'seeddrones') {
+    for (const i of droneTiles(s, c)) {
+      const t = s.tiles[i];
+      t.t = 'forest';
+      t.imp = null;
+      delete t.was;
+      addHealth(s, PLANT_HEAL);
+      changed.push(i);
+    }
+  }
+  p.projects.push(k);
+  return changed;
+}
+
+/** Why this city cannot retire a Factory, or null. */
+export const retireProblem = (c: City): string | null => (c.blds.includes('factory') ? null : 'noFactory');
+
+/** Retires a city's Factory for good: no more smoke, and no more extra work. Its building stays, quiet. */
+export function retireFactory(c: City): boolean {
+  if (retireProblem(c)) return false;
+  c.blds = c.blds.filter((b) => b !== 'factory');
+  c.retired = true;
+  if (c.build === 'factory') c.build = null;
+  return true;
+}
+
+/** The World Garden, when it is finished but the planet is not well enough yet for it to bloom (and win). */
+export function gardenWaiting(s: GameState): City | undefined {
+  const c = s.cities.find((x) => x.wonders.includes('garden'));
+  return c && !s.over && s.health < CARE_HEALTH ? c : undefined;
 }
 
 // ---------------------------------------------------------------- research
@@ -509,6 +579,8 @@ export function startJob(s: GameState, u: Unit, job: Job): boolean {
 function finishJob(s: GameState, u: Unit, job: Job): TurnEvent {
   const tile = s.tiles[u.at];
   const ev: TurnEvent = { kind: 'jobDone', city: -1, at: u.at, job, owner: u.owner };
+  // a Gardener that keeps working goes on by itself: nobody needs to be told
+  if (u.keep) ev.auto = true;
   if (job === 'farm') tile.imp = 'farm';
   else if (job === 'mine') tile.imp = 'mine';
   else if (job === 'road') tile.road = true;
@@ -538,7 +610,7 @@ export interface TurnEvent {
     | 'grew' | 'starved' | 'built' | 'needSize' | 'learned' | 'jobDone' | 'idle'
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
-    | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory';
+    | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory' | 'gardenWaits' | 'retired';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -553,6 +625,14 @@ export interface TurnEvent {
   gone?: boolean;
   wonder?: WonderKind;
   how?: Victory;
+  /** A planet project finished ('built'). */
+  project?: ProjectKind;
+  /** How many tiles it changed (forests planted, land turned back). */
+  n?: number;
+  /** Tiles it changed. */
+  tiles?: number[];
+  /** A job done by a Gardener that keeps working (no need to tell the player). */
+  auto?: boolean;
 }
 
 /** Ends the turn for everyone: work goes on, cities grow and build, research moves, units get their moves back. */
@@ -604,6 +684,10 @@ export function endTurn(s: GameState): TurnEvent[] {
       ev.push({ kind: 'built', city: c.id, unit: c.build });
     } else if (isWonder(c.build)) {
       finishWonder(s, c, c.build, ev);
+    } else if (isProject(c.build)) {
+      c.work -= cost;
+      const tiles = finishProject(s, c, c.build);
+      ev.push({ kind: 'built', city: c.id, owner: c.owner, project: c.build, n: tiles.length, tiles });
     } else {
       c.work -= cost;
       c.blds.push(c.build);
@@ -642,6 +726,10 @@ export function endTurn(s: GameState): TurnEvent[] {
       ev.push({ kind: 'victory', city: -1, owner: w.player, how: w.how });
     }
   }
+  // a World Garden finished this turn while the planet is not well enough: it waits, and everyone is told for what
+  const garden = ev.find((e) => e.kind === 'wonder' && e.wonder === 'garden');
+  const waits = gardenWaiting(s);
+  if (garden && waits) ev.push({ kind: 'gardenWaits', city: waits.id, owner: waits.owner, wonder: 'garden' });
   s.turn++;
   return ev;
 }
@@ -703,9 +791,10 @@ function finishWonder(s: GameState, c: City, w: WonderKind, ev: TurnEvent[]): vo
   }
 }
 
-/** The player's units that still want orders this turn (not working, fortified or waiting, and with moves left). */
+/** The player's units that still want orders this turn (not working, fortified or waiting, and with moves left). A
+ * Gardener that keeps working never asks: it finds its own work at the end of the turn. */
 export function waiting(s: GameState, player = 0): Unit[] {
-  return s.units.filter((u) => u.owner === player && u.moves > 1e-6 && !u.fortified && !u.skip && !u.job);
+  return s.units.filter((u) => u.owner === player && u.moves > 1e-6 && !u.fortified && !u.skip && !u.job && !(u.kind === 'gardener' && u.keep));
 }
 
 /** The player's cities with nothing to build. */
@@ -781,5 +870,11 @@ export function migrate(raw: unknown): GameState | null {
     s.help ??= -1;
     (s as { v: number }).v = 7;
   }
-  return s.v === 7 ? s : null;
+  if (s.v !== 7) return null;
+  // added within version 7 (planet projects, retired Factories, Gardeners that keep working): plain defaults. Gardeners
+  // in an older game keep waiting for orders, as their player knows them.
+  for (const p of s.players) p.projects ??= [];
+  for (const c of s.cities) c.retired ??= false;
+  for (const u of s.units) if (u.kind === 'gardener') u.keep ??= false;
+  return s;
 }

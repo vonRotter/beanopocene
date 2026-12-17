@@ -67,4 +67,7 @@ export interface Unit {
   job: { kind: import('./techs').Job; left: number } | null;
   /** The boat it rides in (its id), or -1 on land. */
   aboard: number;
+  /** A Gardener that keeps working: when it has nothing to do at the end of your turn, it picks its next farm, mine,
+   * road, or forest by itself (ai.ts keepWorking). On for new Gardeners. */
+  keep?: boolean;
 }

@@ -2,6 +2,7 @@
 // and opens units, buildings, wonders, or Gardener work.
 
 import type { BuildingKind } from './buildings';
+import type { ProjectKind } from './projects';
 import type { UnitKind } from './units';
 import type { WonderKind } from './wonders';
 
@@ -21,6 +22,7 @@ export interface TechDef {
   buildings?: BuildingKind[];
   jobs?: Job[];
   wonders?: WonderKind[];
+  projects?: ProjectKind[];
 }
 
 export const TECHS: Record<TechId, TechDef> = {
@@ -36,14 +38,14 @@ export const TECHS: Record<TechId, TechDef> = {
   iron: { age: 'steam', cost: 250, needs: ['bronze'], units: ['flinger'] },
   steam: { age: 'steam', cost: 295, needs: ['iron', 'wheel'], units: ['crawler', 'steamer'] },
   press: { age: 'steam', cost: 275, needs: ['letters'] },
-  medicine: { age: 'steam', cost: 295, needs: ['press'], buildings: ['park'], wonders: ['vault'] },
+  medicine: { age: 'steam', cost: 295, needs: ['press'], buildings: ['park'], wonders: ['vault'], projects: ['riverclean'] },
   factories: { age: 'steam', cost: 350, needs: ['steam'], buildings: ['factory'], wonders: ['clockwork'] },
   rails: { age: 'steam', cost: 350, needs: ['steam'] },
   rifles: { age: 'steam', cost: 315, needs: ['iron'], units: ['rifle'] },
-  spark: { age: 'spark', cost: 545, needs: ['factories', 'medicine'], units: ['rover'] },
-  windsun: { age: 'spark', cost: 595, needs: ['spark'], buildings: ['windsun'] },
+  spark: { age: 'spark', cost: 545, needs: ['factories', 'medicine'], units: ['rover'], projects: ['seeddrones'] },
+  windsun: { age: 'spark', cost: 595, needs: ['spark'], buildings: ['windsun'], projects: ['sunroofs'] },
   recycling: { age: 'spark', cost: 595, needs: ['spark'], buildings: ['recycler'] },
-  cleaner: { age: 'spark', cost: 645, needs: ['recycling'] },
+  cleaner: { age: 'spark', cost: 645, needs: ['recycling'], projects: ['smokecatch'] },
   living: { age: 'spark', cost: 1100, needs: ['windsun', 'cleaner'], wonders: ['garden'] },
 };
 
@@ -67,3 +69,4 @@ export const unitUnlocked = (known: TechId[], kind: UnitKind): boolean =>
 export const buildingUnlocked = (known: TechId[], kind: BuildingKind): boolean =>
   TECH_IDS.some((id) => known.includes(id) && TECHS[id].buildings?.includes(kind));
 export const jobUnlocked = (known: TechId[], job: Job): boolean => TECH_IDS.some((id) => known.includes(id) && TECHS[id].jobs?.includes(job));
+export const projectUnlocked = (known: TechId[], kind: ProjectKind): boolean => TECH_IDS.some((id) => known.includes(id) && TECHS[id].projects?.includes(kind));

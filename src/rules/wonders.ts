@@ -25,10 +25,12 @@ export const STORY_IDEAS = 2;
 /** The Seed Vault: planet health every turn (the design said +1; that would pin health at 100 and erase the
  * footprint, so it is the size of a Factory's smoke instead). */
 export const VAULT_HEAL = 0.25;
-/** Planet health the World Garden needs to win. */
+/** Planet health the World Garden needs to bloom (and win). Finished earlier, it waits for it. */
 export const CARE_HEALTH = 75;
 /** The last turn: after it, the game ends with a score. */
 export const LAST_TURN = 200;
+/** Points for each planet project a people finished (its own care, on top of the planet's health shared by all). */
+export const PROJECT_POINTS = 5;
 
 /** The tech that opens a wonder. */
 export const wonderTech = (w: WonderKind): TechId => TECH_IDS.find((id) => TECHS[id].wonders?.includes(w))!;
@@ -56,10 +58,13 @@ export interface Score {
   techs: number;
   wonders: number;
   planet: number;
+  /** PROJECT_POINTS for each planet project. */
+  projects: number;
   total: number;
 }
 
-/** Points: 2 a city, 1 a person, 2 a tech, 10 a wonder, and the planet's health (shared by everyone) / 4. */
+/** Points: 2 a city, 1 a person, 2 a tech, 10 a wonder, the planet's health (shared by everyone) / 4, and 5 for each
+ * planet project the people finished (so caring counts for who leads). */
 export function scoreOf(s: GameState, player: number): Score {
   const own = s.cities.filter((c) => c.owner === player);
   const cities = own.length * 2;
@@ -67,7 +72,8 @@ export function scoreOf(s: GameState, player: number): Score {
   const techs = (s.players[player].known.length - 1) * 2;
   const wonders = own.reduce((n, c) => n + c.wonders.length, 0) * 10;
   const planet = Math.round(s.health / 4);
-  return { cities, people, techs, wonders, planet, total: cities + people + techs + wonders + planet };
+  const projects = (s.players[player].projects?.length ?? 0) * PROJECT_POINTS;
+  return { cities, people, techs, wonders, planet, projects, total: cities + people + techs + wonders + planet + projects };
 }
 
 /** The capitals (first cities) of the other peoples, and how many of them this people holds. */

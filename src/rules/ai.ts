@@ -11,14 +11,16 @@ import { defenderAt, fight, inRange, isFighter, isThrow, winChance } from './com
 import { addMood, atWar, declareWar, power, remember, stance } from './diplomacy';
 import {
   boatAt, buildOptions, byWater, canEnter, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, isWater, jobProblem, met,
-  passengers, reveal, startJob, step, turnsToBuild, upgrade, walkToGoal, type TurnEvent,
+  passengers, retireFactory, reveal, startJob, step, turnsToBuild, upgrade, walkToGoal, type TurnEvent,
 } from './game';
+import type { ProjectKind } from './projects';
 import { neighbors, tileDist, within } from './hex';
 import { roll } from './rng';
 import type { BuildId, City, GameState } from './state';
+import { jobUnlocked, type Job } from './techs';
 import { tileYield } from './terrain';
 import { isBoat, UNITS, type Unit, type UnitKind } from './units';
-import { isWonder, type WonderKind } from './wonders';
+import { CARE_HEALTH, holds, isWonder, type WonderKind } from './wonders';
 
 interface Mind {
   /** How many cities it wants. */
@@ -31,23 +33,26 @@ interface Mind {
   odds: number;
   /** Each turn of a long war, the chance it offers peace even when it is not losing. */
   peace: number;
-  /** Buildings and wonders, most wanted first. */
-  builds: (BuildingKind | WonderKind)[];
-  /** Cares for the planet: plants forests, offers a Green Pact. */
+  /** Buildings, wonders, and planet projects, most wanted first. */
+  builds: (BuildingKind | WonderKind | ProjectKind)[];
+  /** Cares for the planet: plants forests, offers a Green Pact, retires a Factory while its World Garden waits. */
   green: boolean;
 }
 
 const MINDS: Record<number, Mind> = {
   1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, green: true,
-    builds: ['granary', 'library', 'storytree', 'park', 'workshop', 'walls', 'vault', 'windsun', 'recycler', 'garden', 'factory'] },
+    builds: ['granary', 'library', 'storytree', 'park', 'workshop', 'walls', 'vault', 'riverclean', 'windsun', 'seeddrones', 'sunroofs', 'recycler',
+      'smokecatch', 'garden', 'factory'] },
   2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, green: false,
-    builds: ['workshop', 'walls', 'pod', 'factory', 'clockwork', 'granary', 'library', 'lantern', 'windsun', 'park', 'recycler'] },
+    builds: ['workshop', 'walls', 'pod', 'factory', 'clockwork', 'granary', 'library', 'lantern', 'windsun', 'park', 'recycler', 'riverclean'] },
 };
 const mind = (r: number): Mind => MINDS[r] ?? MINDS[2];
 
-/** One whole turn: the rivals act, then the world moves on (cities, research, work). */
+/** One whole turn: the rivals act, your Gardeners that keep working pick their next job, then the world moves on
+ * (cities, research, work). */
 export function playTurn(s: GameState): TurnEvent[] {
   const ev = rivalsAct(s);
+  for (const p of s.players) if (p.human && p.alive) ev.push(...keepWorking(s, p.id));
   ev.push(...endTurn(s));
   return ev;
 }
@@ -61,6 +66,10 @@ export function rivalsAct(s: GameState): TurnEvent[] {
     plans.set(p.id, planWar(s, p.id));
     upgradeGuards(s, p.id);
     for (const c of s.cities.filter((x) => x.owner === p.id)) {
+      if (retires(s, c)) {
+        retireFactory(c);
+        ev.push({ kind: 'retired', city: c.id, owner: p.id });
+      }
       if (!c.build) {
         c.build = chooseBuild(s, c);
         // everyone hears when someone starts the World Garden: it can win the game
@@ -316,6 +325,13 @@ function chooseBuild(s: GameState, c: City): BuildId | null {
   return null;
 }
 
+/** A people that cares retires a Factory while its own World Garden waits for the planet, or when the planet is very
+ * sick. The other never does. */
+function retires(s: GameState, c: City): boolean {
+  if (!mind(c.owner).green || !c.blds.includes('factory')) return false;
+  return (holds(s, c.owner, 'garden') && s.health < CARE_HEALTH) || s.health < 30;
+}
+
 // ---------------------------------------------------------------- seeders
 
 function siteValue(s: GameState, j: number): number {
@@ -412,8 +428,48 @@ function workAt(s: GameState, u: Unit, j: number): Work | null {
   return mine ? 'mine' : farm ? 'farm' : null;
 }
 
+/** Tiles for roads between a people's cities: along a walk from each city to its nearest neighbour (within 6 steps)
+ * over open land of its own or nobody's, where there is no road yet. */
+function roadSpots(s: GameState, r: number, land: Int32Array): number[] {
+  const own = s.cities.filter((c) => c.owner === r);
+  const out = new Set<number>();
+  for (const c of own) {
+    const o = own.filter((x) => x !== c).sort((a, b) => tileDist(a.at, c.at, s.w) - tileDist(b.at, c.at, s.w) || a.id - b.id)[0];
+    if (!o || tileDist(o.at, c.at, s.w) > 6) continue;
+    // the shortest walk (breadth first, fixed order: the same roads every time)
+    const from = new Int32Array(s.w * s.h).fill(-1);
+    from[c.at] = c.at;
+    const queue = [c.at];
+    while (queue.length && from[o.at] < 0) {
+      const cur = queue.shift()!;
+      for (const j of neighbors(cur, s.w, s.h)) {
+        if (from[j] >= 0 || !canStand(s, j) || (land[j] >= 0 && land[j] !== r)) continue;
+        from[j] = cur;
+        queue.push(j);
+      }
+    }
+    if (from[o.at] < 0) continue;
+    for (let j = from[o.at]; j !== c.at; j = from[j]) if (!s.tiles[j].road && !cityAt(s, j)) out.add(j);
+  }
+  return [...out];
+}
+
+/** Sends a Gardener to tile j and starts the job there when it arrives. */
+function goWork(s: GameState, u: Unit, j: number, job: Job, ev: TurnEvent[]): void {
+  if (u.at !== j) {
+    u.goal = j;
+    walkToGoal(s, u, ev);
+  }
+  if (u.at === j) startJob(s, u, job);
+}
+
+/**
+ * A Gardener's next job: a farm or a mine on a tile its cities work (nearest first). Then, for a rival that cares while
+ * the planet is not fresh, a forest on land no city works. Your Gardeners that keep working (keepWorking) also build
+ * roads between your cities and plant forests a step away from your cities; they never clear a forest.
+ */
 function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
-  const r = u.owner;
+  const r = u.owner, human = s.players[r].human;
   const busy = new Set(s.units.filter((o) => o !== u && o.kind === 'gardener').flatMap((o) => [o.at, o.goal]));
   const land = landOwners(s);
   let best = -1, bd = Infinity;
@@ -427,20 +483,20 @@ function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
       }
     }
   }
-  if (best < 0 && mind(r).green && s.health < 90) {
-    // nothing to farm or mine: plant a forest on land no city works
+  if (best < 0 && human && jobUnlocked(s.players[r].known, 'road')) {
+    // nothing to farm or mine: a road between your cities
+    const road = roadSpots(s, r, land).filter((j) => !busy.has(j)).sort((a, b) => tileDist(u.at, a, s.w) - tileDist(u.at, b, s.w) || a - b)
+      .find((j) => j === u.at || findPath(s, u, j));
+    if (road !== undefined) return goWork(s, u, road, 'road', ev);
+  }
+  if (best < 0 && (human || mind(r).green) && s.health < 90) {
+    // nothing to farm or mine: plant a forest on land no city works (yours: not right next to a city, its future fields)
     const worked = new Set(s.cities.flatMap((c) => [c.at, ...cityWork(s, c, land).tiles]));
+    const near = (j: number) => s.cities.some((c) => c.owner === r && tileDist(c.at, j, s.w) <= 1);
     const spot = within(u.at, 6, s.w, s.h)
-      .filter((j) => land[j] === r && !worked.has(j) && !busy.has(j) && (s.tiles[j].t === 'meadow' || s.tiles[j].t === 'plains'))
+      .filter((j) => land[j] === r && !worked.has(j) && !busy.has(j) && (s.tiles[j].t === 'meadow' || s.tiles[j].t === 'plains') && !(human && near(j)))
       .sort((a, b) => tileDist(u.at, a, s.w) - tileDist(u.at, b, s.w))[0];
-    if (spot !== undefined) {
-      if (u.at !== spot) {
-        u.goal = spot;
-        walkToGoal(s, u, ev);
-      }
-      if (u.at === spot) startJob(s, u, 'plant');
-      return;
-    }
+    if (spot !== undefined) return goWork(s, u, spot, 'plant', ev);
   }
   if (best < 0) {
     // nothing to do: wait at home
@@ -459,6 +515,17 @@ function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
     const w = workAt(s, u, best);
     if (w) startJob(s, u, w);
   }
+}
+
+/** Your Gardeners that keep working: at the end of your turn, each one you gave nothing to do (no job, not walking, not
+ * fortified or told to wait) picks its next job by itself, the way the rivals' Gardeners do. */
+export function keepWorking(s: GameState, owner = 0): TurnEvent[] {
+  const ev: TurnEvent[] = [];
+  for (const u of s.units.filter((x) => x.owner === owner && x.kind === 'gardener' && x.keep)) {
+    if (u.job || u.goal >= 0 || u.moves <= 1e-6 || u.aboard >= 0 || u.fortified || u.skip) continue;
+    actGardener(s, u, ev);
+  }
+  return ev;
 }
 
 // ---------------------------------------------------------------- fighters

@@ -1,13 +1,14 @@
 // The whole game in one plain object: it is saved as JSON and loaded back as is.
 
 import type { BuildingKind } from './buildings';
+import type { ProjectKind } from './projects';
 import type { TechId } from './techs';
 import type { Tile } from './terrain';
 import type { Unit, UnitKind } from './units';
 import type { Victory, WonderKind } from './wonders';
 
-/** What a city can build: a unit or a building. */
-export type BuildId = UnitKind | BuildingKind | WonderKind;
+/** What a city can build: a unit, a building, a wonder, or a planet project. */
+export type BuildId = UnitKind | BuildingKind | WonderKind | ProjectKind;
 
 /** How hard the rivals are (docs/design.md, "Help for new players"). */
 export type Level = 'easy' | 'normal' | 'hard';
@@ -34,6 +35,8 @@ export interface Player {
   ideas: number;
   /** A rival's stance toward you (rivals only; rivals keep the peace with each other). */
   dip?: Stance;
+  /** Planet projects this people has finished (each once; see projects.ts). */
+  projects: ProjectKind[];
 }
 
 /** What a rival thinks of you, and what it remembers. */
@@ -73,6 +76,8 @@ export interface City {
   wonders: WonderKind[];
   /** The people that founded it (a capital stays the capital of its founders' people, for conquest). */
   orig: number;
+  /** Its Factory was retired: it stands quiet (no smoke, no extra work) and cannot start again. */
+  retired: boolean;
 }
 
 export interface GameState {
