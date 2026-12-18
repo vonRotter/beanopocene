@@ -44,6 +44,7 @@ button { font: inherit; cursor: pointer; }
 .panel .info { color: #5a5070; }
 .panel .status { font-weight: 600; }
 .panel .why { color: #c0392b; }
+.panel .note { color: #7a6a2a; font-size: 14px; }
 .panel .sub { margin-top: 10px; font-weight: 600; }
 .panel .theirs { font-weight: 600; }
 .acts, .builds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -213,6 +214,9 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .menu.planet .small { font-size: 14px; color: #8a7d5a; margin-top: 12px; }
 .menu.planet-msg .card { max-width: 480px; }
 .menu.planet-msg .items { flex-direction: row; justify-content: center; }
+.menu.wonder-msg .card { max-width: 480px; }
+.menu.wonder-msg .items { flex-direction: row; justify-content: center; flex-wrap: wrap; }
+.menu.wonder-msg .lost { background: #fff1e4; padding: 6px 10px; border-radius: 10px; }
 .panel .planet-line { margin: 2px 0; }
 .panel .planet-line.heals { color: #3f8a3a; }
 .panel .planet-line.lot { color: #a0522d; font-weight: 600; }

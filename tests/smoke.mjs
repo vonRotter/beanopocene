@@ -19,13 +19,15 @@ const bp = (f, ...a) => page.evaluate(([f, a]) => window.__bp[f](...a), [f, a]);
 const st = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__bp.state())));
 const step = (s) => console.log('•', s);
 const fail = (m) => { throw new Error(m); };
-/** Ends turns; picks research when asked (the first tech offered) and answers rival leaders (their first button). */
+/** Ends turns; picks research when asked (the first tech offered), answers rival leaders (their first button), and
+ * closes news of a rival's wonder. */
 const endTurns = async (n) => {
   for (let k = 0; k < n; k++) {
     await bp('endTurn');
     for (let m = 0; m < 6 && (await bp('menuOpen')); m++) {
       if (await page.isVisible('.menu.research')) await page.click('.menu.research .tech.can');
       else if (await page.isVisible('.menu.speech')) await page.click('.menu.speech .items button');
+      else if (await page.isVisible('.menu.wonder-msg')) await page.click('.menu.wonder-msg .items button.primary');
       else if (await page.isVisible('.menu.over')) fail('the game ended');
       else break;
     }
@@ -564,6 +566,90 @@ try {
   await page.click('.panel [data-act="keep"]');
   await page.waitForTimeout(200);
   if ((await st()).units.find((u) => u.id === gid2).keep !== true) fail('the toggle should turn it on again');
+
+  step('a walk over several turns takes its steps when the turn ends');
+  const walk = await page.evaluate(() => {
+    const s = window.__bp.state(), c = s.cities.find((x) => x.owner === 0);
+    const land = (i) => ['meadow', 'plains', 'desert', 'forest', 'hills'].includes(s.tiles[i].t) && !s.units.some((o) => o.at === i) && !s.cities.some((x) => x.at === i);
+    const at = [...s.tiles.keys()].find((i) => land(i) && Math.abs((i % s.w) - (c.at % s.w)) <= 2 && Math.abs(Math.floor(i / s.w) - Math.floor(c.at / s.w)) <= 2);
+    const u = { id: s.nextId++, owner: 0, kind: 'stick', at, moves: 0, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 };
+    s.units.push(u);
+    // a tile 4 to 6 steps away: two or more turns for a Stick-bean
+    const goal = [...s.tiles.keys()].find((i) => land(i) && Math.abs((i % s.w) - (at % s.w)) >= 4 && Math.abs((i % s.w) - (at % s.w)) <= 6 && Math.floor(i / s.w) === Math.floor(at / s.w));
+    u.goal = goal ?? -1;
+    return { id: u.id, at, goal: u.goal };
+  });
+  await bp('redraw');
+  if (walk.goal >= 0) {
+    await endTurns(1);
+    let w = (await st()).units.find((u) => u.id === walk.id);
+    // it used no moves this turn: it waits, with its moves, where it stood (walked 0 steps at the start of this turn)
+    if (w.at !== walk.at) fail('a walk should not step at the start of a turn');
+    if (w.moves <= 0) fail('a bean on the way should start the turn with its moves');
+    await endTurns(1);
+    w = (await st()).units.find((u) => u.id === walk.id);
+    if (w.at === walk.at) fail('the walk should take its steps when the turn ends');
+    if (w.moves <= 0) fail('the start of the next turn gives its moves back');
+    // pick it: the rest of its way is shown, and it can still be stopped
+    await bp('lookAt', w.at);
+    await page.waitForTimeout(300);
+    const wp = await bp('screenOf', w.at);
+    for (let k = 0; k < 8 && (await bp('sel'))?.id !== walk.id; k++) await page.mouse.click(wp.x, wp.y);
+    if ((await bp('sel'))?.id !== walk.id) fail('could not pick the walking bean');
+    if (!(await page.isVisible('.panel [data-act="stop"]'))) fail('a bean on the way should offer Stop walking');
+    if (!/On the way/.test(await page.textContent('.panel .status'))) fail('the panel should say it is on the way');
+    await snap('walk-next-turn');
+    // it stays picked (the next unit comes only after the bean you just moved)
+    await page.waitForTimeout(1500);
+    if ((await bp('sel'))?.id !== walk.id) fail('the picked bean on the way should stay picked');
+    await page.click('.panel [data-act="stop"]');
+    if ((await st()).units.find((u) => u.id === walk.id).goal !== -1) fail('Stop walking should stop it');
+  }
+
+  step('a Scout explores by itself (K), and says when it stops');
+  const sid = await page.evaluate(() => {
+    const s = window.__bp.state(), c = s.cities.find((x) => x.owner === 0);
+    const u = { id: s.nextId++, owner: 0, kind: 'scout', at: c.at, moves: 3, hp: 10, fortified: false, skip: false, goal: -1, job: null, aboard: -1 };
+    s.units.push(u);
+    // forget a little of the map so there is something left to explore
+    for (let i = 0; i < s.tiles.length; i++) if (Math.abs((i % s.w) - (c.at % s.w)) > 6 && !s.cities.some((x) => x.at === i)) s.players[0].seen[i] = 0;
+    return u.id;
+  });
+  await bp('redraw');
+  await bp('lookAt', pc.at);
+  await page.waitForTimeout(300);
+  const spos = await bp('screenOf', pc.at);
+  for (let k = 0; k < 12 && (await bp('sel'))?.id !== sid; k++) await page.mouse.click(spos.x, spos.y);
+  if ((await bp('sel'))?.id !== sid) fail('could not pick the new Scout');
+  if (!/Explore: off/.test(await page.textContent('.panel [data-act="keep"]'))) fail('a new Scout should not explore by itself');
+  await page.keyboard.press('k');
+  await page.waitForTimeout(200);
+  if ((await st()).units.find((u) => u.id === sid).explore !== true) fail('K should turn exploring on for a Scout');
+  if (!/Explore: on/.test(await page.textContent('.panel [data-act="keep"]'))) fail('the toggle should say on');
+  await snap('scout-explore');
+  const seenBefore = (await st()).players[0].seen.filter(Boolean).length;
+  await endTurns(2);
+  const seenAfter = (await st()).players[0].seen.filter(Boolean).length;
+  if (seenAfter <= seenBefore) fail(`the exploring Scout should see more: ${seenBefore} -> ${seenAfter}`);
+  await bp('event', { kind: 'explored', city: -1, owner: 0, unit: 'scout', at: pc.at, stop: 'met', other: 1 });
+  await page.waitForTimeout(200);
+  if (!/stopped exploring/.test(await page.textContent('.toasts'))) fail('a Scout that stops exploring should say so');
+
+  step('a rival finishes a wonder: a card says who, which, and what it means');
+  const fc = await page.evaluate((pcId) => {
+    const s = window.__bp.state(), f = s.cities.find((x) => x.owner === 2);
+    s.cities.find((x) => x.id === pcId).build = null;
+    return f.id;
+  }, pc.id);
+  await bp('event', { kind: 'wonder', city: fc, owner: 2, wonder: 'lantern', lost: [pc.id] });
+  await page.waitForSelector('.menu.wonder-msg');
+  const wcard = await page.textContent('.menu.wonder-msg');
+  if (!/Fava Folk/.test(wcard) || !/Lantern Tower/.test(wcard) || !/nobody else can build it/.test(wcard)) fail(`the wonder card should say who, which, and what it means: ${wcard}`);
+  if (!/keeps its work/.test(wcard)) fail('the wonder card should say your city keeps its work');
+  await snap('wonder-card');
+  await page.click('.menu.wonder-msg .items button.primary');
+  await page.waitForTimeout(200);
+  if (await page.isVisible('.menu.wonder-msg')) fail('OK should close the wonder card');
 
   step('the World Garden waits for the planet, and says so');
   const over = await page.evaluate(() => { const s = window.__bp.state(), o = s.over; s.over = null; s.health = 60; return o; });

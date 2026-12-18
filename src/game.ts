@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch';
 import { Board } from './render/board';
 import { CityView, Puff, UnitView } from './render/pieces';
-import { playTurn } from './rules/ai';
+import { gardenerJob, worldTurn, yourTurnEnds } from './rules/ai';
 import { answerAsk, ASK_N, threatens } from './rules/asks';
 import { landOwners } from './rules/borders';
 import { defenderAt, fight, inRange, isFighter, isThrow, oddsOf, winChance, type Fight } from './rules/combat';
@@ -15,7 +15,7 @@ import {
 } from './rules/diplomacy';
 import { cityFootprint, footprint } from './rules/planet';
 import { changedLand, hasProject, isProject, PROJECT_KINDS, SUNROOF_HEAL, type ProjectKind } from './rules/projects';
-import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, PROJECT_POINTS, scoreOf, wonderCity, WONDER_KINDS, type WonderKind } from './rules/wonders';
+import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, PROJECT_POINTS, scoreOf, wonderCity, WONDER_KINDS, wondersOpen, type WonderKind } from './rules/wonders';
 import type { BuildingKind } from './rules/buildings';
 import {
   buildCost, droneTiles, gardenWaiting, passengers, retireFactory, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
@@ -90,6 +90,8 @@ export class Game {
   private drag: { x: number; y: number; world: THREE.Vector3 | null; moved: boolean; button: number } | null = null;
   private mouse = { x: 0, y: 0, in: false };
   private autoNext = 0;
+  /** The unit that just moved or fought, for autoNext (a unit you picked since then stays picked). */
+  private autoFor = -1;
   /** The drifting world behind the title (not a game). */
   private demo = false;
   /** Sprout's bubble, and the step it shows (to play the little sound once per step). */
@@ -543,6 +545,7 @@ export class Game {
     this.afterMoves();
     this.save();
     this.autoNext = 0.9;
+    this.autoFor = u.id;
     this.refresh();
   }
 
@@ -610,7 +613,10 @@ export class Game {
     }
     for (const e of ev) this.event(e);
     this.afterMoves();
-    if (u.moves <= 0 || u.goal >= 0) this.autoNext = 0.25 + steps.length * 0.24;
+    if (u.moves <= 0 || u.goal >= 0) {
+      this.autoNext = 0.25 + steps.length * 0.24;
+      this.autoFor = u.id;
+    }
     this.refresh();
   }
 
@@ -730,8 +736,12 @@ export class Game {
     const s = this.s!;
     this.pending = null;
     this.helpDo('end');
-    // the rivals act, then the world moves on
-    const ev = playTurn(s);
+    // the end of your turn: beans on the way somewhere take this turn's steps (so at the start of the next turn you see
+    // where they are and can change their walk), Scouts explore, Gardeners pick their work
+    const mine = yourTurnEnds(s, 0);
+    for (const w of mine.walks) this.animate(w.unit, w.from, w.steps);
+    // then the rivals act, and the world moves on
+    const ev = [...mine.ev, ...worldTurn(s)];
     sfx('turn');
     // a farm, mine, road, or cleared forest you can see changes the board
     const changes = ['jobDone', 'dry', 'flood', 'storm', 'green'];
@@ -739,14 +749,6 @@ export class Game {
     if (ev.some((e) => (changes.includes(e.kind) && e.at !== undefined && seenNow(e.at)) || e.tiles?.some(seenNow))) this.rebuildBoard();
     this.sync();
     for (const e of ev) this.event(e);
-    // units with somewhere to go walk on
-    for (const u of s.units.filter((x) => x.owner === 0 && x.goal >= 0)) {
-      const from = u.at;
-      const more: TurnEvent[] = [];
-      const steps = walkToGoal(s, u, more);
-      if (steps.length) this.animate(u, from, steps);
-      for (const e of more) this.event(e);
-    }
     this.afterMoves();
     this.save();
     if (!s.players[0].alive) return;
@@ -892,19 +894,34 @@ export class Game {
           this.hud.toast(`🏛 <b>${t('toast.wonderMine', { name: c.name, wonder: the(wonder) })}</b>`, 7);
           const v = this.cities.get(c.id);
           if (v) for (let k = 0; k < 3; k++) this.puff(v.group.position.clone().add(new THREE.Vector3((k - 1) * 0.3, 0.2, 0)));
-        } else this.hud.toast(`${dot(e.owner)}🏛 ${t('toast.wonderTheirs', { people: P(e.owner).people, wonder: the(wonder) })}`, 6);
+        } else this.wonderCard(e, c);
         return;
       }
-      case 'wonderLost': {
-        const c = s.cities.find((x) => x.id === e.city);
-        if (c && e.owner === 0) {
-          this.hud.toast(`${dot(e.other)}${t('toast.wonderLost', { people: P(e.other).people, wonder: the(t(`wonder.${e.wonder}` as StringKey)), name: c.name })}`, 7);
+      case 'wonderLost':
+        // your city that lost the race: the rival's wonder card says so
+        return;
+      case 'wonderStarted': {
+        if (e.owner === 0 || !e.wonder) return;
+        if (e.wonder === 'garden') {
+          this.say(e.owner!, t('msg.gardenStarted', { people: the(P(e.owner).people) }));
+          return;
         }
+        // a race you could still join (you know how to build it), from a people you have met
+        if (!this.known.has(e.owner!) || !wondersOpen(s, 0).includes(e.wonder)) return;
+        const wonder = the(t(`wonder.${e.wonder}` as StringKey));
+        const racing = s.cities.find((x) => x.owner === 0 && x.build === e.wonder);
+        const text = racing
+          ? t('toast.wonderRace', { people: P(e.owner).people, wonder, name: racing.name, n: turnsToBuild(s, racing) })
+          : t('toast.wonderStarted', { people: P(e.owner).people, wonder });
+        this.hud.toast(`${dot(e.owner)}🏛 ${text}`, 8);
         return;
       }
-      case 'wonderStarted':
-        if (e.owner !== 0 && e.wonder === 'garden') this.say(e.owner!, t('msg.gardenStarted', { people: the(P(e.owner).people) }));
+      case 'explored': {
+        if (e.owner !== 0) return;
+        const text = e.stop === 'met' && e.other !== undefined ? t('toast.exploreMet', { people: the(P(e.other).people) }) : t('toast.exploreDone');
+        this.hud.toast(`🧭 <b>${text}</b>`, 8);
         return;
+      }
       case 'victory':
         this.enqueue(() => {
           if (s.over?.player === 0) sfx('victory');
@@ -986,6 +1003,30 @@ export class Game {
     } else if (e.kind === 'built' && e.building) this.hud.toast(t('toast.builtBuilding', { name: c.name, building }), 4);
     else if (e.kind === 'built') this.hud.toast(t('toast.built', { name: c.name, unit }));
     else if (e.kind === 'needSize') this.hud.toast(t('toast.needSize', { name: c.name, unit }));
+  }
+
+  /** A rival finished a wonder: a card that says who built which one, that nobody else can build it now, which of your
+   * cities lost the race (they keep their work), and what it gives them. */
+  private wonderCard(e: TurnEvent, c: City): void {
+    const s = this.s!, p = s.players[e.owner!], w = e.wonder!;
+    const wonder = t(`wonder.${w}` as StringKey);
+    const lost = (e.lost ?? []).map((id) => s.cities.find((x) => x.id === id)).filter((x): x is City => !!x && x.owner === 0);
+    const where = s.players[0].seen[c.at] ? t('wonderCard.in', { name: c.name }) : '';
+    const left = WONDER_KINDS.filter((k) => !wonderCity(s, k)).map((k) => t(`wonder.${k}` as StringKey));
+    const html =
+      `<p><b style="color:${css(p.color)}">●</b> ${t('wonderCard.done', { people: p.people, wonder: the(wonder), where })}</p>` +
+      `<p>${t('wonderCard.only')}</p>` +
+      (lost.length ? `<p class="lost">${t(lost.length === 1 ? 'wonderCard.lost1' : 'wonderCard.lostN', { names: lost.map((x) => x.name).join(', ') })}</p>` : '') +
+      `<p>${t('wonderCard.gives')} ${t(`wonderFor.${w}` as StringKey)}</p>` +
+      `<p class="small">${left.length ? t('wonderCard.left', { list: left.join(', ') }) : t('wonderCard.none')}</p>`;
+    this.enqueue(() => this.hud.menu({
+      cls: 'wonder-msg', title: `🏛 ${wonder}`, html,
+      items: [
+        { label: t('msg.ok'), cls: 'primary', act: () => this.menuDone() },
+        ...(lost.length ? [{ label: t('wonderCard.pick', { name: lost[0].name }), act: () => { this.menuDone(); this.lookAt(lost[0].at); this.selectCity(lost[0]); } }] : []),
+      ],
+      back: () => this.menuDone(),
+    }));
   }
 
   /** A rival asks you for something: its words, what each answer brings, and two buttons. */
@@ -1098,13 +1139,24 @@ export class Game {
     this.nextUnit();
   }
 
-  /** A Gardener keeps working by itself, or waits for orders (K). */
+  /** A Gardener keeps working by itself, or a Scout explores by itself, or it waits for orders (K). */
   private toggleKeep(): void {
     const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
-    if (!u || u.kind !== 'gardener') return;
-    u.keep = !u.keep;
+    if (!u || (u.kind !== 'gardener' && u.kind !== 'scout')) return;
     sfx('click');
-    this.hud.toast(t(u.keep ? 'toast.keepOn' : 'toast.keepOff'), 3);
+    if (u.kind === 'scout') {
+      u.explore = !u.explore;
+      // exploring is a fresh order: it drops a walk you gave it and wakes up
+      if (u.explore) {
+        u.goal = -1;
+        u.fortified = false;
+        u.skip = false;
+      }
+      this.hud.toast(t(u.explore ? 'toast.exploreOn' : 'toast.exploreOff'), 3);
+    } else {
+      u.keep = !u.keep;
+      this.hud.toast(t(u.keep ? 'toast.keepOn' : 'toast.keepOff'), 3);
+    }
     this.save();
     this.refresh();
   }
@@ -1430,6 +1482,9 @@ export class Game {
       if (u.kind === 'gardener') {
         acts.push(`<button data-act="keep" class="keep${u.keep ? ' on' : ''}" title="${t(u.keep ? 'keepInfo.on' : 'keepInfo.off')}">${t(u.keep ? 'act.keepOn' : 'act.keepOff')}</button>`);
       }
+      if (u.kind === 'scout') {
+        acts.push(`<button data-act="keep" class="keep explore${u.explore ? ' on' : ''}" title="${t(u.explore ? 'exploreInfo.on' : 'exploreInfo.off')}">${t(u.explore ? 'act.exploreOn' : 'act.exploreOff')}</button>`);
+      }
       let jobs = '';
       if (u.kind === 'gardener' && !u.job) {
         const list = (Object.keys(JOB_TURNS) as Job[]).map((j) => {
@@ -1457,10 +1512,16 @@ export class Game {
         const path = findPath(s, u, u.goal);
         if (path) status += ` · ${t('unit.going', { turns: pathTurns(s, u, path).at(-1)! })}`;
       }
-      if (u.kind === 'gardener' && u.keep) status += ` · ${t('unit.keeps')}`;
+      let note = '';
+      if (u.kind === 'gardener' && u.keep) {
+        status += ` · ${t('unit.keeps')}`;
+        // nothing useful nearby: it waits, and says so (send it somewhere with work, or give it a job)
+        if (!u.job && u.goal < 0 && !u.fortified && !gardenerJob(s, u)) note = `<p class="note">${t('unit.keepsIdle')}</p>`;
+      }
+      if (u.kind === 'scout' && u.explore) status += ` · ${t('unit.explores')}`;
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${t(`unit.${u.kind}` as StringKey)}</h2>` +
-        `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: UNITS[u.kind].attack, d: UNITS[u.kind].defense })}</span>` : ''}</p><p class="status">${status}</p>` +
+        `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: UNITS[u.kind].attack, d: UNITS[u.kind].defense })}</span>` : ''}</p><p class="status">${status}</p>${note}` +
         (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') + riding + this.attackHtml(u) +
         `<div class="acts">${acts.join('')}</div>` + jobs;
       p.querySelector('[data-act="found"]')?.addEventListener('click', () => this.found());
@@ -1741,8 +1802,9 @@ export class Game {
       if (this.autoNext > 0) {
         this.autoNext -= dt;
         if (this.autoNext <= 0) {
+          // on to the next unit, unless you picked another one meanwhile (a bean on the way keeps its pick then)
           const u = selId >= 0 ? this.unit(selId) : undefined;
-          if (!u || u.moves <= 0 || u.goal >= 0) this.nextUnit();
+          if ((selId < 0 || selId === this.autoFor) && (!u || u.moves <= 0 || u.goal >= 0)) this.nextUnit();
         }
       }
       this.hoverTip();
