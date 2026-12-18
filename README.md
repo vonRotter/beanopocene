@@ -25,15 +25,20 @@ What works now:
 - A world made from a seed: continents, coasts, rivers that run to the sea, hills, mountain ridges, forests,
   marsh, desert, snow, and bonus tiles (berries, fish, clay, stone). The unexplored map is under clouds.
 - Your people start with a seeder, a scout, and a stick-bean. Move them (a path is shown first; click again to
-  go; walks over several turns carry on by themselves), found cities, and choose what each city builds.
+  go), found cities, and choose what each city builds. A walk over several turns takes its next steps when you end
+  each turn, so at the start of a turn you see where the bean is and can send it elsewhere or stop it.
+- Explore (K, in a Scout's panel): the Scout explores by itself at the end of each turn, toward land you have not
+  seen, away from enemy fighters and the land of a people at war with you. It stops and asks for orders when it
+  meets a new people or has seen all it can safely reach.
 - Cities grow with food and build with work. A finished build does not repeat: the city waits for the next
   choice, so units only appear when you ask for them.
 - Research: 20 techs in three ages (Sprout, Steam, Spark) open units, buildings, and Gardener work (R, or the
   bulb in the top bar). Buildings: Granary, Workshop, Leaf Library, Walls, Park, Factory, Wind and Sun Farm, Recycler.
 - The Gardener builds farms, mines, and roads, clears forests, and plants new ones.
-- Keep working (K, on for every new Gardener): a Gardener with no orders finds work by itself each turn, near
-  its own cities: farms and mines on worked land, then roads, then new forests while the planet is below 90.
-  It never clears a forest, and it does not ask for orders.
+- Keep working (K, on for every new Gardener): a Gardener with no orders finds work by itself each turn, within 4
+  steps of where it stands, the nearest first: farms and mines on worked land, then roads, then new forests while
+  the planet is below 90. With nothing useful nearby it waits (its panel says so) instead of walking across the
+  map. It never clears a forest, and it does not ask for orders. The rivals' Gardeners keep to the same reach.
 - Borders: each city claims the land around it (one ring, two from size 3, three from size 6), drawn in its
   people's colour. Cities work only their own people's land; no city can be founded in another's.
 - Two rival peoples think for themselves: they explore with a Scout, found cities, research, build, work their
@@ -70,7 +75,9 @@ What works now:
   upgraded to the newest of its line with the city's work (U).
 - Six wonders, one of each in the world: the Great Pod, the Lantern Tower, the Story Tree, the Clockwork
   Hall, the Seed Vault, and the World Garden. The rivals race for them too, and a finished wonder shows on its
-  city.
+  city. When a rival finishes one, a card says who built which wonder, that nobody else can build it now, which of
+  your cities lost the race (they keep their work), and what it gives them. When a rival you have met starts a
+  wonder you could still build, a message says so (with your turns to go if you are racing for it).
 - Planet projects (late Steam Age and Spark Age): four one-time works, each built once per people, in one city:
   River Clean-up (Medicine: dried and flooded land in your borders turns back, +3 health), Seed Drones (Spark:
   up to 8 new forests on open land in your borders), Sun Roofs (Wind and Sun: solar panels on every house, a
@@ -102,7 +109,7 @@ Next (from the design): Sprout's step-by-step help, difficulty levels, sound, an
 | Next unit | Tab |
 | Attack | pick a fighter, click an enemy (odds are shown), click again |
 | Found a city / fortify / wait | B / F / Z |
-| A Gardener keeps working by itself, or not | K |
+| A Gardener keeps working by itself, a Scout explores by itself, or not | K |
 | Upgrade an old fighter (in a city) | U |
 | Into a boat / off a boat | pick a bean, click its boat next to the shore; from the boat, click land next to it |
 | Research | R (or the bulb in the top bar) |

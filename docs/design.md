@@ -213,7 +213,9 @@ shows buds instead of flowers. The care win comes on the first turn health is 75
 it off). A Gardener with no orders finds work by itself each turn, using the rivals' Gardener thinking: farms
 and mines on tiles its cities work, then a road toward the nearest own city, then a new forest while health is
 below 90, never next to a city. It never clears a forest, and it never asks for orders, so turns stay quiet.
-Ordering it yourself always comes first.
+Ordering it yourself always comes first. It only takes work within 4 steps of where it stands (GARDENER_REACH,
+the nearest first, a tile it can walk to); with nothing useful nearby it waits on its own land, and its panel
+says so, instead of walking across the map. The rivals' Gardeners follow the same rule.
 
 **The rivals.** Lady Lima builds every project, early in her list. Old Fava builds only River Clean-up, late.
 
@@ -233,6 +235,29 @@ Before and after this change, with the player's side played by the computer:
 
 The care win now comes sooner and more often, also for Lady Lima against a player who builds Factories. A
 long wait still happens when a rival's Factories keep health low after the player has built every project.
+
+### Orders that carry over (owner's play-test, December)
+
+- **Walks step at the end of the turn.** A walk over several turns used to take its next steps at the start of
+  the next turn, before the player could change it. Now End turn first walks every bean on the way somewhere
+  (`walkOn`, in `yourTurnEnds`), then Scouts that explore, then Gardeners that keep working, and only then the
+  rivals move and the world turns (`worldTurn`). At the start of a turn a bean on the way stands where it stopped,
+  with its moves, its path shown when picked, and Stop walking in its panel. A bean that already walked this turn
+  has no moves left, so it never walks twice. Beans on the way do not count as waiting for orders.
+- **Explore (K) for Scouts.** Off until turned on. At the end of the turn the Scout walks, a step at a time, to the
+  nearest seen land tile that would show unseen tiles (a little further for a much better view), over seen land,
+  keeping off the land of a people at war with you and every tile a visible enemy fighter could reach in a turn.
+  It stops, turns Explore off and says so when it meets a people you had not met, or when nothing is left it can
+  safely reach. A walk you give it comes first.
+- **A rival's wonder.** The finished wonder is a card, not a short message, so it is not missed among the other
+  news of the rivals' turn. A rival starting any wonder is an event now (before, only the World Garden); the
+  player hears of it when it is a people they have met and a wonder they can build.
+- **Gardeners work near home** (above). In the simulator (30 seeds a setting, player played by the computer),
+  the longest walk from where a Gardener became free to its next job fell from 11 to 17 tiles to 4 to 7, and
+  walks over 6 tiles from 4 to 57 (per setting and people, 30 games) to 0 to 3. Gardeners do fewer jobs (Normal builder: you
+  100 → 92, Lima 68 → 63, Fava 74 → 61 a game), since far fields now wait for a Gardener near them. Wins and
+  health stayed about the same (Normal builder: you care 22, Lima care 8 before and after; median health at
+  turn 125: 59 → 56; Normal expander 34 → 34; Hard builder 75 → 75).
 
 ## Diplomacy (simple)
 
@@ -406,7 +431,8 @@ get a head start in work and ideas).
 - **Mouse:** click a unit or a city to select it; click a tile to move there (a path is shown
   first; a second click confirms); drag or use the edges to pan; wheel to zoom.
 - **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
-  needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working, M sound.
+  needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working or a Scout explores,
+  M sound.
 - **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
 
 ## Look
