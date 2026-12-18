@@ -13,7 +13,7 @@ import { defenderAt, fight, inRange, isFighter, isThrow, winChance } from './com
 import { addMood, atWar, declareWar, power, remember, stance } from './diplomacy';
 import {
   boatAt, buildOptions, byWater, canEnter, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, isWater, jobProblem, met,
-  passengers, retireFactory, reveal, startJob, step, turnsToBuild, upgrade, walkToGoal, type TurnEvent,
+  maxMoves, moveCost, passengers, retireFactory, reveal, sight, startJob, step, turnsToBuild, upgrade, vision, walkOn, walkToGoal, type TurnEvent, type Walk,
 } from './game';
 import type { ProjectKind } from './projects';
 import { neighbors, tileDist, within } from './hex';
@@ -50,11 +50,29 @@ const MINDS: Record<number, Mind> = {
 };
 const mind = (r: number): Mind => MINDS[r] ?? MINDS[2];
 
-/** One whole turn: the rivals act, your Gardeners that keep working pick their next job, then the world moves on
- * (cities, research, work). */
+/** One whole turn: the end of your turn (yourTurnEnds), then the rivals act and the world moves on (worldTurn). */
 export function playTurn(s: GameState): TurnEvent[] {
+  const ev: TurnEvent[] = [];
+  for (const p of s.players) if (p.human && p.alive) ev.push(...yourTurnEnds(s, p.id).ev);
+  ev.push(...worldTurn(s));
+  return ev;
+}
+
+/** After you press End turn, before the rivals move: your beans on the way somewhere walk on, your Scouts that explore
+ * explore, and your Gardeners that keep working pick their next job. Returns what happened and who walked where. */
+export function yourTurnEnds(s: GameState, owner = 0): { ev: TurnEvent[]; walks: Walk[] } {
+  const ev: TurnEvent[] = [];
+  const walks = walkOn(s, owner, ev);
+  walks.push(...explore(s, owner, ev));
+  const before = new Map(s.units.filter((u) => u.owner === owner && u.kind === 'gardener').map((u) => [u, u.at]));
+  ev.push(...keepWorking(s, owner));
+  for (const [u, from] of before) if (u.at !== from && s.units.includes(u)) walks.push({ unit: u, from, steps: [u.at] });
+  return { ev, walks };
+}
+
+/** The rivals act, then the world moves on (cities, research, work). */
+export function worldTurn(s: GameState): TurnEvent[] {
   const ev = rivalsAct(s);
-  for (const p of s.players) if (p.human && p.alive) ev.push(...keepWorking(s, p.id));
   ev.push(...endTurn(s));
   return ev;
 }
@@ -75,8 +93,8 @@ export function rivalsAct(s: GameState): TurnEvent[] {
       }
       if (!c.build) {
         c.build = chooseBuild(s, c);
-        // everyone hears when someone starts the World Garden: it can win the game
-        if (c.build === 'garden') ev.push({ kind: 'wonderStarted', city: c.id, owner: p.id, wonder: 'garden' });
+        // everyone hears when a rival starts a wonder (the World Garden can win the game; the others can be raced for)
+        if (c.build && isWonder(c.build)) ev.push({ kind: 'wonderStarted', city: c.id, owner: p.id, wonder: c.build });
       }
       if (!c.build) c.work = Math.min(c.work, 60);
     }
@@ -563,57 +581,54 @@ function goWork(s: GameState, u: Unit, j: number, job: Job, ev: TurnEvent[]): vo
   if (u.at === j) startJob(s, u, job);
 }
 
+/** How far a Gardener goes for its next job, in steps from where it stands: it works near home, never across the map. */
+export const GARDENER_REACH = 4;
+
 /**
- * A Gardener's next job: a farm or a mine on a tile its cities work (nearest first). Then, for a rival that cares while
- * the planet is not fresh, a forest on land no city works. Your Gardeners that keep working (keepWorking) also build
- * roads between your cities and plant forests a step away from your cities; they never clear a forest.
+ * The job a Gardener would pick now, near where it stands (at most GARDENER_REACH steps away, the nearest first): a farm
+ * or a mine on a tile its cities work. Then, for you (a Gardener that keeps working), a road between your cities. Then,
+ * for you or a rival that cares while the planet is not fresh, a forest on its own land that no city works (yours: not
+ * right next to a city, its future fields). Never clearing a forest. Null when there is nothing useful nearby: it waits.
  */
-function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
+export function gardenerJob(s: GameState, u: Unit): { at: number; job: Job } | null {
   const r = u.owner, human = s.players[r].human;
   const busy = new Set(s.units.filter((o) => o !== u && o.kind === 'gardener').flatMap((o) => [o.at, o.goal]));
   const land = landOwners(s);
-  let best = -1, bd = Infinity;
-  for (const c of s.cities.filter((x) => x.owner === r)) {
-    for (const j of cityWork(s, c, land).tiles) {
-      if (busy.has(j) || !workAt(s, u, j)) continue;
-      const d = tileDist(u.at, j, s.w);
-      if (d < bd) {
-        bd = d;
-        best = j;
-      }
-    }
-  }
-  if (best < 0 && human && jobUnlocked(s.players[r].known, 'road')) {
+  // the nearest free tile in reach that it can walk to
+  const nearest = (tiles: Iterable<number>): number | undefined => [...tiles]
+    .filter((j) => !busy.has(j) && tileDist(u.at, j, s.w) <= GARDENER_REACH)
+    .sort((a, b) => tileDist(u.at, a, s.w) - tileDist(u.at, b, s.w) || a - b)
+    .find((j) => j === u.at || findPath(s, u, j));
+  const worked = new Set(s.cities.filter((c) => c.owner === r).flatMap((c) => cityWork(s, c, land).tiles));
+  const field = nearest([...worked].filter((j) => workAt(s, u, j)));
+  if (field !== undefined) return { at: field, job: workAt(s, u, field)! };
+  if (human && jobUnlocked(s.players[r].known, 'road')) {
     // nothing to farm or mine: a road between your cities
-    const road = roadSpots(s, r, land).filter((j) => !busy.has(j)).sort((a, b) => tileDist(u.at, a, s.w) - tileDist(u.at, b, s.w) || a - b)
-      .find((j) => j === u.at || findPath(s, u, j));
-    if (road !== undefined) return goWork(s, u, road, 'road', ev);
+    const road = nearest(roadSpots(s, r, land));
+    if (road !== undefined) return { at: road, job: 'road' };
   }
-  if (best < 0 && (human || mind(r).green) && s.health < 90) {
-    // nothing to farm or mine: plant a forest on land no city works (yours: not right next to a city, its future fields)
-    const worked = new Set(s.cities.flatMap((c) => [c.at, ...cityWork(s, c, land).tiles]));
-    const near = (j: number) => s.cities.some((c) => c.owner === r && tileDist(c.at, j, s.w) <= 1);
-    const spot = within(u.at, 6, s.w, s.h)
-      .filter((j) => land[j] === r && !worked.has(j) && !busy.has(j) && (s.tiles[j].t === 'meadow' || s.tiles[j].t === 'plains') && !(human && near(j)))
-      .sort((a, b) => tileDist(u.at, a, s.w) - tileDist(u.at, b, s.w))[0];
-    if (spot !== undefined) return goWork(s, u, spot, 'plant', ev);
+  if ((human || mind(r).green) && s.health < 90) {
+    // nothing to farm or mine: plant a forest on land no city works
+    const all = new Set(s.cities.flatMap((c) => [c.at, ...cityWork(s, c, land).tiles]));
+    const byCity = (j: number) => s.cities.some((c) => c.owner === r && tileDist(c.at, j, s.w) <= 1);
+    const spot = nearest(within(u.at, GARDENER_REACH, s.w, s.h)
+      .filter((j) => land[j] === r && !all.has(j) && (s.tiles[j].t === 'meadow' || s.tiles[j].t === 'plains') && !(human && byCity(j))));
+    if (spot !== undefined) return { at: spot, job: 'plant' };
   }
-  if (best < 0) {
-    // nothing to do: wait at home
-    const home = s.cities.filter((c) => c.owner === r).sort((a, b) => tileDist(a.at, u.at, s.w) - tileDist(b.at, u.at, s.w))[0];
-    if (home && home.at !== u.at) {
-      u.goal = home.at;
-      walkToGoal(s, u, ev);
-    }
-    return;
-  }
-  if (u.at !== best) {
-    u.goal = best;
+  return null;
+}
+
+/** A Gardener goes to its next job nearby (gardenerJob). With nothing useful nearby it waits: where it is on its own
+ * land, else in the nearest of its cities. */
+function actGardener(s: GameState, u: Unit, ev: TurnEvent[]): void {
+  const plan = gardenerJob(s, u);
+  if (plan) return goWork(s, u, plan.at, plan.job, ev);
+  u.goal = -1;
+  if (landOwners(s)[u.at] === u.owner) return;
+  const home = s.cities.filter((c) => c.owner === u.owner).sort((a, b) => tileDist(a.at, u.at, s.w) - tileDist(b.at, u.at, s.w))[0];
+  if (home && home.at !== u.at) {
+    u.goal = home.at;
     walkToGoal(s, u, ev);
-  }
-  if (u.at === best) {
-    const w = workAt(s, u, best);
-    if (w) startJob(s, u, w);
   }
 }
 
@@ -626,6 +641,88 @@ export function keepWorking(s: GameState, owner = 0): TurnEvent[] {
     actGardener(s, u, ev);
   }
   return ev;
+}
+
+// ---------------------------------------------------------------- your Scouts that explore
+
+/** Tiles a Scout that explores keeps away from: the land of a people at war with its own, and tiles a fighter of that
+ * people (one it can see) could reach in one turn. */
+export function danger(s: GameState, owner: number): Uint8Array {
+  const out = new Uint8Array(s.w * s.h);
+  const land = landOwners(s), see = vision(s, owner);
+  for (let i = 0; i < out.length; i++) if (land[i] >= 0 && atWar(s, owner, land[i])) out[i] = 1;
+  for (const o of s.units) {
+    if (!see[o.at] || !isFighter(o) || !atWar(s, owner, o.owner)) continue;
+    for (const j of within(o.at, maxMoves(s, o) + (UNITS[o.kind].range ? 1 : 0), s.w, s.h)) out[j] = 1;
+  }
+  return out;
+}
+
+/** The next tiles a Scout walks to explore: the way to the nearest land its people has seen at the edge of what is not
+ * seen yet (the most still hidden around it, among the nearest), over land it can walk on, away from danger. Null when
+ * there is no such place it can reach safely. */
+export function exploreWay(s: GameState, u: Unit, risky = danger(s, u.owner)): number[] | null {
+  const seen = s.players[u.owner].seen, n = s.w * s.h;
+  const cost = new Float64Array(n).fill(Infinity), from = new Int32Array(n).fill(-1);
+  const open = [u.at];
+  cost[u.at] = 0;
+  let best = -1, bestCost = Infinity, bestHidden = 0;
+  while (open.length) {
+    let bi = 0;
+    for (let k = 1; k < open.length; k++) if (cost[open[k]] < cost[open[bi]]) bi = k;
+    const cur = open.splice(bi, 1)[0];
+    // a little further is fine for a much better view, never more than one turn's walk further
+    if (cost[cur] > bestCost + 1) break;
+    if (cur !== u.at) {
+      const hidden = within(cur, sight(s, u), s.w, s.h).filter((j) => !seen[j]).length;
+      if (hidden && hidden > bestHidden + (best < 0 ? 0 : 2 * (cost[cur] - bestCost))) {
+        if (best < 0) bestCost = cost[cur];
+        best = cur;
+        bestHidden = hidden;
+      }
+    }
+    for (const j of neighbors(cur, s.w, s.h)) {
+      if (!seen[j] || risky[j] || isWater(s, j) || !canEnter(s, u, j)) continue;
+      const c = cost[cur] + moveCost(s, cur, j, u);
+      if (c < cost[j]) {
+        cost[j] = c;
+        from[j] = cur;
+        if (!open.includes(j)) open.push(j);
+      }
+    }
+  }
+  if (best < 0) return null;
+  const way = [best];
+  while (from[way[0]] !== u.at) way.unshift(from[way[0]]);
+  return way;
+}
+
+/** Your Scouts that explore: at the end of your turn each one with moves left and no walk you gave it explores, a step
+ * at a time. It stops exploring (and asks for orders again) when there is nothing left it can safely reach, or when
+ * it meets a people you had not met. */
+export function explore(s: GameState, owner = 0, ev: TurnEvent[] = []): Walk[] {
+  const out: Walk[] = [];
+  for (const u of s.units.filter((x) => x.owner === owner && x.kind === 'scout' && x.explore)) {
+    if (u.goal >= 0 || u.moves <= 1e-6 || u.aboard >= 0 || u.fortified || u.skip) continue;
+    const known = met(s, owner), from = u.at, steps: number[] = [];
+    let stop: 'done' | 'met' | null = null, other: number | undefined;
+    while (u.moves > 1e-6 && s.units.includes(u)) {
+      const way = exploreWay(s, u);
+      if (!way) { stop = 'done'; break; }
+      if (!step(s, u, way[0], ev)) break;
+      steps.push(u.at);
+      other = met(s, owner).find((p) => !known.includes(p));
+      if (other !== undefined) { stop = 'met'; break; }
+    }
+    // nothing more to see this turn: next turn might still have some (it only stops when there is none at all)
+    if (!stop && u.moves <= 1e-6 && !exploreWay(s, u)) stop = 'done';
+    if (steps.length) out.push({ unit: u, from, steps });
+    if (stop) {
+      u.explore = false;
+      ev.push({ kind: 'explored', city: -1, owner, unit: u.kind, at: u.at, stop, other });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- fighters

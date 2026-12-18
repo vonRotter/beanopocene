@@ -611,7 +611,7 @@ export interface TurnEvent {
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
     | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory' | 'gardenWaits' | 'retired'
-    | 'ask' | 'askDone' | 'backDown';
+    | 'ask' | 'askDone' | 'backDown' | 'explored';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -640,6 +640,10 @@ export interface TurnEvent {
   kept?: boolean;
   /** Why a rival threatens or goes to war. */
   why?: ThreatWhy;
+  /** Why a Scout that explored by itself stopped ('explored'): nothing left it can safely reach, or it met a people. */
+  stop?: 'done' | 'met';
+  /** For 'wonder': the cities (of any people) that were building it too and stopped. */
+  lost?: number[];
 }
 
 /** Ends the turn for everyone: work goes on, cities grow and build, research moves, units get their moves back. */
@@ -782,10 +786,12 @@ export function upgrade(s: GameState, u: Unit): boolean {
 function finishWonder(s: GameState, c: City, w: WonderKind, ev: TurnEvent[]): void {
   c.work -= WONDERS[w].cost;
   c.wonders.push(w);
-  ev.push({ kind: 'wonder', city: c.id, owner: c.owner, wonder: w });
+  const done: TurnEvent = { kind: 'wonder', city: c.id, owner: c.owner, wonder: w, lost: [] };
+  ev.push(done);
   for (const o of s.cities) {
     if (o === c || o.build !== w) continue;
     o.build = null;
+    done.lost!.push(o.id);
     ev.push({ kind: 'wonderLost', city: o.id, owner: o.owner, wonder: w, other: c.owner });
   }
   if (w === 'storytree') {
@@ -799,10 +805,12 @@ function finishWonder(s: GameState, c: City, w: WonderKind, ev: TurnEvent[]): vo
   }
 }
 
-/** The player's units that still want orders this turn (not working, fortified or waiting, and with moves left). A
- * Gardener that keeps working never asks: it finds its own work at the end of the turn. */
+/** The player's units that still want orders this turn (not working, fortified, waiting, or on the way somewhere, and
+ * with moves left). A Gardener that keeps working and a Scout that explores never ask: they go on by themselves at the
+ * end of the turn. */
 export function waiting(s: GameState, player = 0): Unit[] {
-  return s.units.filter((u) => u.owner === player && u.moves > 1e-6 && !u.fortified && !u.skip && !u.job && !(u.kind === 'gardener' && u.keep));
+  return s.units.filter((u) => u.owner === player && u.moves > 1e-6 && !u.fortified && !u.skip && !u.job && u.goal < 0 &&
+    !(u.kind === 'gardener' && u.keep) && !(u.kind === 'scout' && u.explore));
 }
 
 /** The player's cities with nothing to build. */
@@ -821,6 +829,29 @@ export function walkToGoal(s: GameState, u: Unit, ev: TurnEvent[] = []): number[
     out.push(u.at);
   }
   if (u.at === u.goal) u.goal = -1;
+  return out;
+}
+
+/** A unit's walk at the end of a turn: where it was, and the tiles it stepped on. */
+export interface Walk {
+  unit: Unit;
+  from: number;
+  steps: number[];
+}
+
+/**
+ * The end of a people's turn: its units on the way somewhere walk on, as far as their moves go. A walk over several
+ * turns takes each turn's steps at the end of that turn, so at the start of a turn you see where each bean is and can
+ * still change or stop its walk. A unit that already walked this turn has no moves left, so it never walks twice.
+ */
+export function walkOn(s: GameState, owner: number, ev: TurnEvent[] = []): Walk[] {
+  const out: Walk[] = [];
+  for (const u of s.units.filter((x) => x.owner === owner && x.goal >= 0)) {
+    if (!s.units.includes(u) || u.job) continue;
+    const from = u.at;
+    const steps = walkToGoal(s, u, ev);
+    if (steps.length) out.push({ unit: u, from, steps });
+  }
   return out;
 }
 
