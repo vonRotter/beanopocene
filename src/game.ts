@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch';
+import { doneIn, tellIsland } from './island';
 import { Board } from './render/board';
 import { CityView, Puff, UnitView } from './render/pieces';
 import { gardenerJob, worldTurn, yourTurnEnds } from './rules/ai';
@@ -135,6 +136,7 @@ export class Game {
     // behind the title: a world seen from above, drifting slowly (or the game you came from, paused)
     if (!this.s || this.demo) this.showDemo();
     const saved = this.loadSave();
+    if (saved) tellIsland(doneIn(saved)); // what an earlier save shows
     const items = [];
     if (saved) items.push({ label: t('title.continue', { turn: saved.turn }), cls: 'primary', act: () => this.start(saved) });
     items.push({ label: t('title.new'), cls: saved ? '' : 'primary', act: () => (saved ? this.confirmNew() : this.showLevels()) });
@@ -263,7 +265,9 @@ export class Game {
   }
 
   private save(): void {
-    if (this.s && !this.demo) storeSet(SAVE, JSON.stringify(this.s));
+    if (!this.s || this.demo) return;
+    storeSet(SAVE, JSON.stringify(this.s));
+    tellIsland(doneIn(this.s));
   }
 
   private showDemo(): void {

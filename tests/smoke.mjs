@@ -674,6 +674,20 @@ try {
   for (let k = 0; k < 8; k++) await page.mouse.wheel(0, 300);
   await page.waitForTimeout(800);
   await snap('wide');
+
+  step('the island hears what was done: at the save, and from an old save after a reload');
+  const heard = () => page.evaluate(() => JSON.parse(localStorage.getItem('p.smoke.island.from.beanopocene')));
+  const did = await page.evaluate(() => { const s = window.__bp.state(); s.over = { player: 0, how: 'care' }; return s.cities.some((c) => c.owner === 0 && c.orig === 0 && c.wonders.length); });
+  await bp('endTurn');
+  const first = await heard();
+  if (first?.v !== 1 || !first.done.win || !first.done.winCare || !!first.done.wonder !== did) fail(`the island should hear of the caring win: ${JSON.stringify(first)}`);
+  await page.reload();
+  await page.waitForSelector('.menu.title');
+  if (JSON.stringify(await heard()) !== JSON.stringify(first)) fail('the first times should stay after a reload');
+  await page.evaluate(() => localStorage.removeItem('p.smoke.island.from.beanopocene'));
+  await page.reload();
+  await page.waitForSelector('.menu.title');
+  if (Object.keys((await heard())?.done ?? {}).sort().join() !== Object.keys(first.done).sort().join()) fail('an old save should fill the list in');
 } catch (e) {
   errors.push(`test: ${e.message}`);
   await snap('failure');

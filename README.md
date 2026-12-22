@@ -140,6 +140,8 @@ Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workfl
 - `src/render/`: the three.js board (instanced tiles and decorations, rivers, sea, clouds) and the pieces.
 - `src/ui/`: the HTML layer. `src/game.ts` ties it all together with the input.
 - `src/help.ts`: Sprout's steps. `src/ui/sound.ts`: the sounds.
+- `src/island.ts`: tells the Couch island what you have done, once each (`p.<id>.island.from.beanopocene`: `win`,
+  `winCare`, `wonder`), so the island can show it. Only with a Couch profile; an older save fills it in.
 - `src/couch.ts`: the Couch Party Island link. `src/strings.ts`: every text the player sees.
 
 Built with three.js, TypeScript, and Vite.
