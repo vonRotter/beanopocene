@@ -18,6 +18,8 @@ const EN = {
   'pause.helpOff': 'Sprout\'s help: off',
   'pause.soundOn': 'Sound: on (M)',
   'pause.soundOff': 'Sound: off (M)',
+  'pause.musicOn': 'Music: on',
+  'pause.musicOff': 'Music: off',
 
   'level.title': 'A new game',
   'level.ask': 'How strong are the rivals?',
@@ -469,6 +471,7 @@ const EN = {
   'planet.you': 'You',
   'planet.never': 'The planet never makes anyone lose. While it is sick, life is harder for every people; when it gets better, the land slowly turns back.',
   'planet.helps': 'What helps',
+  'planet.look': 'You can see it on the land: brown trees and grey rivers are worst where the harm is done.',
   'planet.tip.forest': 'Keep forests standing. A Gardener can plant new ones.',
   'planet.tip.green': 'Parks, Wind and Sun Farms, and Recyclers heal the planet.',
   'planet.tip.factory': 'A Factory smokes a lot. A Wind and Sun Farm in the same city takes most of the smoke away.',

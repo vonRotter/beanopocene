@@ -20,7 +20,9 @@ What works now:
   button to press glow. Later tips come when the game gets there (meeting a rival, the planet getting sick,
   the ways to win). Sprout can be skipped, and turned on or off in the pause menu.
 - Little sounds, made in the browser (no sound files): footsteps, a new city, a finished build, a new idea,
-  fights, wonders, war and peace, and winning. M (or the pause menu) turns them off.
+  fights, wonders, war and peace, winning, and what happens to the land. M (or the pause menu) turns all sound off.
+- Music, made fresh for each piece, with long rests of wind, waves, and birds between: the age picks the
+  instruments, the planet's health the mood, and war adds a drum. The pause menu turns only the music off.
 
 - A world made from a seed: continents, coasts, rivers that run to the sea, hills, mountain ridges, forests,
   marsh, desert, snow, and bonus tiles (berries, fish, clay, stone). The unexplored map is under clouds.
@@ -65,7 +67,9 @@ What works now:
   and Sun Farms, and Recyclers raise it. The planet card shows who moves it and what helps; each city shows its
   own footprint. Below 70 come dry years near big cities, below 50 rising seas over low coasts and storms that
   wreck farms and mines, below 30 all of it faster and every city loses a little food. The planet never makes
-  anyone lose, and above 70 the land slowly turns back. The sky, haze, and sunlight follow the health.
+  anyone lose, and above 70 the land slowly turns back. The sky, haze, and sunlight follow the health, and so
+  does the land: trees brown and thin out, rivers and sea turn murky, snow melts from the peaks, and birds and
+  whales stay away, worst round the cities that do the harm, and all of it comes back as the planet heals.
 - Green Pact: no Factories for either side. The Lima League offers one when the planet starts to suffer; the
   Fava Folk only when the haze is plain to see (and they stop asking after two refusals). Building a Factory
   under a pact breaks it, and every people remembers. A pact also holds back a rival's war of strength.
@@ -129,6 +133,7 @@ npm run build
 # a browser check against a running server (vite preview):
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium npm run smoke
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sprout and the levels
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/planet.mjs   # the land's look, life, and the music
 ```
 
 Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workflows/pages.yml`), at
@@ -139,7 +144,7 @@ Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workfl
 - `src/rules/`: the rules, with no graphics (hexes, the world generator, moving, cities, the turn).
 - `src/render/`: the three.js board (instanced tiles and decorations, rivers, sea, clouds) and the pieces.
 - `src/ui/`: the HTML layer. `src/game.ts` ties it all together with the input.
-- `src/help.ts`: Sprout's steps. `src/ui/sound.ts`: the sounds.
+- `src/help.ts`: Sprout's steps. `src/ui/sound.ts`: the small sounds; `compose.ts` and `music.ts`: the music and nature.
 - `src/island.ts`: tells the Couch island what you have done, once each (`p.<id>.island.from.beanopocene`: `win`,
   `winCare`, `wonder`), so the island can show it. Only with a Couch profile; an older save fills it in.
 - `src/couch.ts`: the Couch Party Island link. `src/strings.ts`: every text the player sees.

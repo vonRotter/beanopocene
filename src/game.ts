@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch';
 import { doneIn, tellIsland } from './island';
 import { Board } from './render/board';
+import { Life } from './render/life';
 import { CityView, Puff, UnitView } from './render/pieces';
 import { gardenerJob, worldTurn, yourTurnEnds } from './rules/ai';
 import { answerAsk, ASK_N, threatens } from './rules/asks';
@@ -23,13 +24,14 @@ import {
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
-import { center, neighbors, tileAt, tileDist } from './rules/hex';
+import { center, neighbors, tileAt, tileDist, within } from './rules/hex';
 import type { AskCtx, AskId, BuildId, City, GameState, Level } from './rules/state';
-import { AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
+import { ageOf, AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
 import { tileYield, TERRAIN } from './rules/terrain';
 import { isBoat, UNITS, type Unit } from './rules/units';
 import { hasString, t, the, yieldText, type StringKey } from './strings';
 import { css, div, Hud } from './ui/hud';
+import { musicOn, player, setMusic } from './ui/music';
 import { setSound, sfx, soundOn } from './ui/sound';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
@@ -62,6 +64,10 @@ export class Game {
   private readonly sky: THREE.HemisphereLight;
   /** The planet's health as the sky shows it (it follows the real one slowly). */
   private skyH = 100;
+  private listenIn = 0;
+  /** How much sea is in view (0 to 1), and the tile it was counted from. */
+  private sea = 0;
+  private seaAt = -1;
   /** The planet stage you were last told about. */
   private stageShown = 0;
   private s: GameState | null = null;
@@ -72,6 +78,8 @@ export class Game {
   private sel: Sel = null;
   private pending: Pending = null;
   private readonly puffs: Puff[] = [];
+  /** Birds, whales, smog, and what happens to the land. */
+  private readonly life = new Life();
   private readonly cityOwner = new Map<number, number>();
   /** Tiles you see right now (other peoples' units show only there). */
   private vis: Uint8Array = new Uint8Array(0);
@@ -117,7 +125,7 @@ export class Game {
     const sc = this.sun.shadow.camera;
     sc.left = -34; sc.right = 34; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0008;
-    this.scene.add(this.sun, this.sun.target);
+    this.scene.add(this.sun, this.sun.target, this.life.group);
     this.hud = new Hud(host);
     this.sprout = div('sprout', this.hud.root);
     this.sprout.hidden = true;
@@ -180,6 +188,7 @@ export class Game {
       { label: t('pause.controls'), act: () => this.showControls(() => this.pause()) },
       { label: t(this.s.help >= 0 ? 'pause.helpOn' : 'pause.helpOff'), act: () => { this.toggleHelp(); this.pause(); } },
       { label: t(soundOn() ? 'pause.soundOn' : 'pause.soundOff'), act: () => { this.toggleSound(); this.pause(); } },
+      { label: t(musicOn() ? 'pause.musicOn' : 'pause.musicOff'), act: () => { setMusic(!musicOn()); sfx('click'); this.pause(); } },
       { label: t('pause.title2'), act: () => { this.save(); this.showTitle(); } },
     ];
     if (couch?.back) items.push({ label: t('pause.back'), act: () => this.backToIsland() });
@@ -198,6 +207,23 @@ export class Game {
     setSound(!soundOn());
     this.hud.toast(t(soundOn() ? 'toast.soundOn' : 'toast.soundOff'), 1.6);
     sfx('click');
+  }
+
+  /** Tells the music and the sounds of nature what things are like now (a few times a second). */
+  private listen(dt: number): void {
+    this.listenIn -= dt;
+    if (this.listenIn > 0) return;
+    this.listenIn = 0.2;
+    const s = this.s!, me = s.players[0], health = this.demo ? 100 : this.skyH;
+    // how much of what you look at is sea
+    const at = tileAt(this.target.x, this.target.z, s.w, s.h);
+    if (at >= 0 && at !== this.seaAt) {
+      const near = within(at, 4, s.w, s.h);
+      this.seaAt = at;
+      this.sea = near.filter((i) => me.seen[i] && !TERRAIN[s.tiles[i].t].land).length / near.length;
+    }
+    const war = !this.demo && s.players.some((p) => p.id !== 0 && p.alive && atWar(s, 0, p.id));
+    player.update({ age: ageOf(me.known), health, war }, { sea: this.sea, health });
   }
 
   // ---------------------------------------------------------------- Sprout's help
@@ -356,6 +382,8 @@ export class Game {
   private sync(snap = false): void {
     const s = this.s!, seen = s.players[0].seen;
     this.vis = this.demo ? new Uint8Array(seen) : vision(s, 0);
+    this.board!.setWear();
+    this.life.show(s, this.board!);
     for (const [id, v] of this.units) {
       if (!s.units.some((u) => u.id === id)) {
         this.scene.remove(v.group);
@@ -654,8 +682,8 @@ export class Game {
       return;
     }
     const c = foundCity(s, u)!;
-    // a city joins the roads next to it
-    if (neighbors(c.at, s.w, s.h).some((i) => s.tiles[i].road)) this.rebuildBoard();
+    // a city clears its tile, and joins the roads next to it
+    this.rebuildBoard();
     this.sync();
     this.afterMoves();
     this.hud.toast(t('toast.founded', { name: c.name }), 4);
@@ -748,7 +776,7 @@ export class Game {
     const ev = [...mine.ev, ...worldTurn(s)];
     sfx('turn');
     // a farm, mine, road, or cleared forest you can see changes the board
-    const changes = ['jobDone', 'dry', 'flood', 'storm', 'green'];
+    const changes = ['jobDone', 'dry', 'flood', 'storm', 'green', 'founded'];
     const seenNow = (i: number) => i >= 0 && !!s.players[0].seen[i];
     if (ev.some((e) => (changes.includes(e.kind) && e.at !== undefined && seenNow(e.at)) || e.tiles?.some(seenNow))) this.rebuildBoard();
     this.sync();
@@ -768,12 +796,12 @@ export class Game {
 
   /** Rebuilds the board (after tiles changed), keeping the camera where it is. */
   private rebuildBoard(): void {
-    const s = this.s!;
-    if (this.board) {
-      this.scene.remove(this.board.group);
-      this.board.dispose();
+    const s = this.s!, old = this.board;
+    this.board = new Board(s, old);
+    if (old) {
+      this.scene.remove(old.group);
+      old.dispose();
     }
-    this.board = new Board(s);
     this.scene.add(this.board.group);
     this.board.setSeen(s.players[0].seen, true);
   }
@@ -958,6 +986,7 @@ export class Game {
       case 'stage': {
         const st = e.other ?? s.stage;
         const key = (st > this.stageShown ? `stage.down.${st}` : `stage.up.${st}`) as StringKey;
+        sfx(st > this.stageShown ? 'worse' : 'better');
         this.stageShown = st;
         this.enqueue(() => this.hud.menu({
           cls: 'planet-msg', title: `🌍 ${t('planet.title')}`,
@@ -973,6 +1002,8 @@ export class Game {
       case 'dry': case 'flood': case 'storm': case 'green': {
         const at = e.at ?? -1;
         if (at < 0 || !s.players[0].seen[at]) return;
+        this.life.event(e.kind, at);
+        sfx(e.kind);
         const mine = s.cities.filter((c) => c.owner === 0).sort((a, b) => tileDist(a.at, at, s.w) - tileDist(b.at, at, s.w))[0];
         const near = mine && tileDist(mine.at, at, s.w) <= 3 ? mine : undefined;
         const text = e.kind === 'dry' ? (near ? t('planet.dry', { name: near.name }) : t('planet.dryFar'))
@@ -1332,7 +1363,7 @@ export class Game {
       html:
         `<div class="health stage${s.stage}"><div class="bar"><i style="width:${h}%"></i><u style="left:70%"></u><u style="left:50%"></u><u style="left:30%"></u>${garden ? `<u class="goal" style="left:${CARE_HEALTH}%"></u>` : ''}</div>` +
         `<p class="status">${t('planet.health', { h })} · ${t('planet.trend', { n: this.per10(fp.total) })}</p></div>` +
-        `<p>${t(`planet.stage.${s.stage}` as StringKey)}</p>` + waits +
+        `<p>${t(`planet.stage.${s.stage}` as StringKey)}${s.health < 85 ? ` ${t('planet.look')}` : ''}</p>` + waits +
         `<p class="sub">${t('planet.who')}</p>${rows}${forests}` +
         `<p class="sub">${t('planet.projects')}</p><ul class="projects">${projects}</ul>` +
         `<p class="sub">${t('planet.helps')}</p><ul class="tips">${tips}</ul>` +
@@ -1781,8 +1812,10 @@ export class Game {
       this.placeCamera();
 
       b.update(dt, this.time);
+      this.life.update(dt, this.time, s.players[0].seen);
       this.skyH += ((this.demo ? 100 : s.health) - this.skyH) * Math.min(1, dt * 1.5);
       this.tintSky();
+      this.listen(dt);
       const selId = this.sel?.kind === 'unit' ? this.sel.id : -1;
       for (const u of s.units) {
         const v = this.units.get(u.id);
@@ -1871,7 +1904,12 @@ export class Game {
       /** Redraws after a test changed the state by hand. */
       redraw: () => { this.sync(); this.afterMoves(); this.refresh(); },
       vis: (i: number) => this.vis[i],
+      /** What the land shows: a tile's wear and bloom, the birds in the air, and how many cities have dirty air. */
+      look: (i: number) => ({ wear: this.board!.shown.wear[i], bloom: this.board!.shown.bloom[i], birds: this.life.flying, smog: this.board!.smog.size }),
       tileUnder: (x: number, y: number) => this.tileUnder(x, y),
+      /** Lets the look of the land and the life around it run on by some seconds (tests do not wait for it). */
+      passTime: (sec: number) => { for (let k = 0; k < sec * 20; k++) { this.time += 0.05; this.board!.update(0.05, this.time); this.life.update(0.05, this.time, this.s!.players[0].seen); } },
+      sights: () => this.life.sights(),
       /** Shows a turn event as if it just happened (tests use it for rare rival offers). */
       event: (e: TurnEvent) => this.event(e),
     };

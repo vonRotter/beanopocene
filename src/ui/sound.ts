@@ -4,7 +4,7 @@
 
 import { storeGet, storeSet } from '../couch';
 
-export type Sfx = 'click' | 'hop' | 'found' | 'built' | 'learned' | 'hit' | 'won' | 'lost' | 'wonder' | 'turn' | 'war' | 'peace' | 'sprout' | 'victory';
+export type Sfx = 'click' | 'hop' | 'found' | 'built' | 'learned' | 'hit' | 'won' | 'lost' | 'wonder' | 'turn' | 'war' | 'peace' | 'sprout' | 'victory' | 'dry' | 'flood' | 'storm' | 'green' | 'worse' | 'better';
 
 const KEY = 'beanopocene.sound';
 let ctx: AudioContext | null = null;
@@ -34,6 +34,22 @@ function audio(): AudioContext | null {
   } catch {
     return null;
   }
+}
+
+let touched = false;
+/** Browsers let a page make sound only after a click or a key. */
+for (const e of ['pointerdown', 'keydown']) globalThis.addEventListener?.(e, () => { touched = true; }, { capture: true });
+// a page in the background is quiet
+globalThis.document?.addEventListener('visibilitychange', () => {
+  if (!ctx) return;
+  if (document.hidden) void ctx.suspend();
+  else void ctx.resume();
+});
+
+/** Where the music and the sounds of the planet go: beside the small sounds, or null (sound never came on, or no click yet). */
+export function audioBus(): { ctx: AudioContext; out: AudioNode } | null {
+  if (!ctx && (!touched || !audio())) return null;
+  return ctx && master && !globalThis.document?.hidden ? { ctx, out: master } : null;
 }
 
 /** One soft note: a sine (or other wave) with a quick rise and a gentle fall. */
@@ -91,6 +107,13 @@ export function sfx(kind: Sfx): void {
     case 'war': [0, 0.22, 0.44].forEach((d) => { noise(a, t + d, 0.25, 0.9, 220); note(a, 90, t + d, 0.3, 0.45, 'sine', 0.7); }); break;
     case 'peace': [G, A, C6].forEach((f, k) => note(a, f, t + k * 0.14, 0.6, 0.2, 'sine')); break;
     case 'sprout': note(a, E, t, 0.12, 0.2, 'sine', 1.3); note(a, A, t + 0.1, 0.16, 0.18, 'sine', 1.2); break;
+    // the land: dry wind, water coming in, a storm with far thunder, and small bells for land that heals
+    case 'dry': noise(a, t, 0.9, 0.3, 1400); noise(a, t + 0.35, 0.8, 0.22, 2400); break;
+    case 'flood': noise(a, t, 0.7, 0.5, 700); [420, 560, 380].forEach((f, k) => note(a, f, t + 0.1 + k * 0.13, 0.12, 0.12, 'sine', 1.7)); break;
+    case 'storm': noise(a, t, 1.2, 0.25, 3000); noise(a, t + 0.25, 1.4, 1, 130); noise(a, t + 0.6, 1.1, 0.7, 90); break;
+    case 'green': [G, C6, E * 2, G * 2].forEach((f, k) => note(a, f, t + k * 0.08, 0.5, 0.12, 'sine')); break;
+    case 'worse': [E / 2, D / 2, C / 2].forEach((f, k) => note(a, f, t + k * 0.24, 0.7, 0.24, 'triangle')); break;
+    case 'better': [C / 2, E / 2, G / 2, C].forEach((f, k) => note(a, f, t + k * 0.16, 0.7, 0.2, 'triangle')); break;
     case 'victory': [C, E, G, C6, G, C6].forEach((f, k) => note(a, f, t + k * 0.13, k === 5 ? 1.2 : 0.3, 0.28, 'triangle')); break;
   }
 }

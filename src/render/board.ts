@@ -7,12 +7,33 @@ import { center, neighbors, SQRT3 } from '../rules/hex';
 import { rng } from '../rules/rng';
 import type { GameState } from '../rules/state';
 import type { Terrain } from '../rules/terrain';
-import { geo, hexShape, toon } from './look';
+import { geo, hexShape, ownToon, toon } from './look';
+import { landWear, sickness, type Wear } from './wear';
 
 const GROUND: Record<Terrain, number> = {
   meadow: 0x8fd16a, plains: 0xd9cf7c, forest: 0x6cb85c, hills: 0xa6c66e, mountains: 0x9c928a,
   desert: 0xf1d690, snow: 0xf2f6fb, marsh: 0x7fae8c, coast: 0x7fd8dc, ocean: 0x2d7fb8,
 };
+
+/** The same ground when the planet is very sick: dull and dry, but the kinds of land can still be told apart. */
+const WORN: Record<Terrain, number> = {
+  meadow: 0xa9a860, plains: 0xc4ad72, forest: 0x7f8450, hills: 0x9c8f5e, mountains: 0x82786f,
+  desert: 0xd9bb8c, snow: 0xb4b19c, marsh: 0x74785a, coast: 0x7f9f86, ocean: 0x3b5f63,
+};
+const SEA = new THREE.Color(0x3aa6e0), SEA_WORN = new THREE.Color(0x5f7d6a), DEEP = new THREE.Color(0x1f5f94), DEEP_WORN = new THREE.Color(0x33504c);
+/** How far the sea stands higher when the planet is very sick (low coasts look half drowned). */
+const SEA_RISE = 0.07;
+
+/** How a decoration shows its tile's wear (see wear.ts). */
+interface Living {
+  /** Its colour when the land is very worn. */
+  sick?: number;
+  /** It withers away (shrinks to nothing) when its tile's wear passes `at`; or with `up`, it stands there only then. */
+  at?: number;
+  up?: boolean;
+  /** It shows only while its tile blooms more than this. */
+  bloom?: number;
+}
 
 /** The height of a tile's top (the sea is at 0). */
 export function tileTop(t: Terrain, elev: number): number {
@@ -31,13 +52,18 @@ class Scatter {
   private readonly mats: THREE.Matrix4[] = [];
   private readonly cols: THREE.Color[] = [];
   private readonly tiles: number[] = [];
-  constructor(private readonly g: THREE.BufferGeometry, private readonly color: number) {}
-  add(tile: number, x: number, y: number, z: number, s: THREE.Vector3 | number = 1, rotY = 0, color?: number, tilt = 0): void {
+  private readonly live: (Living | null)[] = [];
+  private mesh: THREE.InstancedMesh | null = null;
+  /** `off`: tiles where nothing of this stands. */
+  constructor(private readonly g: THREE.BufferGeometry, private readonly color: number, private readonly off: Set<number> | null = null) {}
+  add(tile: number, x: number, y: number, z: number, s: THREE.Vector3 | number = 1, rotY = 0, color?: number, tilt = 0, live: Living | null = null): void {
+    if (this.off?.has(tile)) return;
     const sc = typeof s === 'number' ? new THREE.Vector3(s, s, s) : s;
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, rotY, 0));
     this.mats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, sc));
     this.cols.push(new THREE.Color(color ?? this.color));
     this.tiles.push(tile);
+    this.live.push(live);
   }
   build(parent: THREE.Object3D, shadow = true): THREE.InstancedMesh | null {
     if (!this.mats.length) return null;
@@ -49,15 +75,69 @@ class Scatter {
     m.castShadow = shadow;
     m.receiveShadow = true;
     parent.add(m);
+    this.mesh = m;
     return m;
   }
+  /** Shows the wear of the tiles in `moved` on what grows there. */
+  paint(wear: Float32Array, bloom: Float32Array, moved: Uint8Array): void {
+    const m = this.mesh;
+    if (!m) return;
+    let col = false, size = false;
+    this.live.forEach((l, k) => {
+      const i = this.tiles[k];
+      if (!l || !moved[i]) return;
+      if (l.sick !== undefined) {
+        m.setColorAt(k, C1.copy(this.cols[k]).lerp(C2.setHex(l.sick), Math.min(1, wear[i] * 1.15)));
+        col = true;
+      }
+      let f = 1;
+      if (l.at !== undefined) f = Math.max(0, Math.min(1, (l.at - wear[i]) / 0.1));
+      if (l.up) f = 1 - f;
+      if (l.bloom !== undefined) f = Math.min(f, Math.max(0, Math.min(1, (bloom[i] - l.bloom) / 0.08)));
+      if (l.at !== undefined || l.bloom !== undefined) {
+        m.setMatrixAt(k, M1.copy(this.mats[k]).scale(V1.setScalar(Math.max(0.0001, f))));
+        size = true;
+      }
+    });
+    if (col && m.instanceColor) m.instanceColor.needsUpdate = true;
+    if (size) m.instanceMatrix.needsUpdate = true;
+  }
+}
+const C1 = new THREE.Color(), C2 = new THREE.Color(), M1 = new THREE.Matrix4(), V1 = new THREE.Vector3();
+
+/** A sheet of sea in many pieces: as two huge triangles, its depth went wrong now and then and it covered land. */
+const seaSheet = (w: number, d: number): THREE.BufferGeometry => new THREE.PlaneGeometry(w, d, 32, 24).rotateX(-Math.PI / 2);
+/** One geometry from several (positions and normals; no extra imports). */
+function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const pos: number[] = [], nor: number[] = [], idx: number[] = [];
+  let off = 0;
+  for (const p of parts) {
+    const pa = p.getAttribute('position'), na = p.getAttribute('normal'), ia = p.getIndex()!;
+    for (let k = 0; k < pa.count; k++) {
+      pos.push(pa.getX(k), pa.getY(k), pa.getZ(k));
+      nor.push(na.getX(k), na.getY(k), na.getZ(k));
+    }
+    for (let k = 0; k < ia.count; k++) idx.push(ia.getX(k) + off);
+    off += pa.count;
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
 }
 
 const TREE_CROWN = () => geo('treeCrown', () => new THREE.SphereGeometry(0.2, 10, 8));
 const TREE_TRUNK = () => geo('treeTrunk', () => new THREE.CylinderGeometry(0.035, 0.05, 0.22, 6).translate(0, 0.11, 0));
+/** A tree that lost its leaves: a trunk with three bare branches. */
+const BARE = () => geo('bareTree', () => {
+  const parts = [new THREE.CylinderGeometry(0.02, 0.05, 0.42, 5).translate(0, 0.21, 0)];
+  for (let k = 0; k < 3; k++) parts.push(new THREE.CylinderGeometry(0.008, 0.02, 0.24, 4).translate(0, 0.12, 0).rotateZ(0.75).rotateY(k * 2.1).translate(0, 0.2 + k * 0.06, 0));
+  return merged(parts);
+});
 const PINE = () => geo('pine', () => new THREE.ConeGeometry(0.17, 0.46, 8).translate(0, 0.33, 0));
 const PEAK = () => geo('peak', () => new THREE.ConeGeometry(0.5, 0.95, 7).translate(0, 0.47, 0));
-const CAP = () => geo('cap', () => new THREE.ConeGeometry(0.2, 0.36, 7).translate(0, 0.79, 0));
+const CAP = () => geo('cap', () => new THREE.ConeGeometry(0.225, 0.405, 7).translate(0, -0.18, 0));
 const BUMP = () => geo('bump', () => new THREE.SphereGeometry(0.4, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2));
 const TUFT = () => geo('tuft', () => new THREE.ConeGeometry(0.035, 0.16, 5).translate(0, 0.08, 0));
 const FLOWER = () => geo('flower', () => new THREE.SphereGeometry(0.04, 6, 5));
@@ -79,23 +159,7 @@ const CLOUD = () => geo('cloud', () => {
     new THREE.SphereGeometry(0.4, 10, 7).translate(-0.42, -0.1, -0.12),
     new THREE.SphereGeometry(0.36, 10, 7).translate(0.05, -0.05, 0.45),
   ];
-  const g = new THREE.BufferGeometry();
-  // merge by hand (no extra imports): concatenate positions and normals
-  const pos: number[] = [], nor: number[] = [], idx: number[] = [];
-  let off = 0;
-  for (const p of parts) {
-    const pa = p.getAttribute('position'), na = p.getAttribute('normal'), ia = p.getIndex()!;
-    for (let k = 0; k < pa.count; k++) {
-      pos.push(pa.getX(k), pa.getY(k), pa.getZ(k));
-      nor.push(na.getX(k), na.getY(k), na.getZ(k));
-    }
-    for (let k = 0; k < ia.count; k++) idx.push(ia.getX(k) + off);
-    off += pa.count;
-  }
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setIndex(idx);
-  return g;
+  return merged(parts);
 });
 
 export class Board {
@@ -106,6 +170,16 @@ export class Board {
   private readonly cloudBase: { x: number; y: number; z: number; s: number; r: number }[] = [];
   private readonly water: THREE.Mesh;
   private readonly floor: THREE.Mesh;
+  private readonly tileMesh: THREE.InstancedMesh;
+  private readonly ground: THREE.Color[] = [];
+  /** Everything that shows the land's wear. */
+  private readonly living: Scatter[] = [];
+  /** The wear on show, and the wear it is on its way to (a changed planet fades in, it does not jump). */
+  readonly shown: { wear: Float32Array; bloom: Float32Array };
+  private want: Wear;
+  private paintIn = 0;
+  /** 0 to 1: how sick the whole planet looks now (the sea, and the life in the sky). */
+  sick = 0;
   private readonly reach: THREE.InstancedMesh;
   private readonly pathDots: THREE.InstancedMesh;
   private readonly hover: THREE.Mesh;
@@ -117,7 +191,8 @@ export class Board {
   readonly width: number;
   readonly depth: number;
 
-  constructor(private readonly s: GameState) {
+  /** `from`: the board this one takes over from (its look fades on from there). */
+  constructor(private readonly s: GameState, from: Board | null = null) {
     const { w, h, tiles } = s;
     this.width = SQRT3 * (w + 0.5);
     this.depth = 1.5 * (h - 1) + 2;
@@ -130,7 +205,7 @@ export class Board {
       g.translate(0, -1.27, 0);
       return g;
     });
-    const tileMesh = new THREE.InstancedMesh(hexGeo, toon(0xffffff), tiles.length);
+    const tileMesh = (this.tileMesh = new THREE.InstancedMesh(hexGeo, toon(0xffffff), tiles.length));
     const r = rng(s.seed * 31 + 7);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
     tiles.forEach((t, i) => {
@@ -139,6 +214,7 @@ export class Board {
       tileMesh.setMatrixAt(i, m4);
       col.setHex(GROUND[t.t]).multiplyScalar(0.94 + r() * 0.1);
       tileMesh.setColorAt(i, col);
+      this.ground.push(col.clone());
     });
     tileMesh.receiveShadow = true;
     this.group.add(tileMesh);
@@ -148,11 +224,11 @@ export class Board {
     this.roads();
 
     // the sea: see-through, so the shallows show their lighter floor
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(this.width + 80, this.depth + 80).rotateX(-Math.PI / 2), toon(0x3aa6e0, { transparent: true, opacity: 0.6 }));
+    this.water = new THREE.Mesh(seaSheet(this.width + 80, this.depth + 80), ownToon(0x3aa6e0, { transparent: true, opacity: 0.6 }));
     this.water.position.set(this.width / 2 - 0.9, -0.02, this.depth / 2 - 1);
     this.water.receiveShadow = true;
     this.group.add(this.water);
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(this.width + 80, this.depth + 80).rotateX(-Math.PI / 2), toon(0x1f5f94));
+    this.floor = new THREE.Mesh(seaSheet(this.width + 80, this.depth + 80), ownToon(0x1f5f94));
     this.floor.position.set(this.width / 2 - 0.9, -0.6, this.depth / 2 - 1);
     this.group.add(this.floor);
 
@@ -184,6 +260,58 @@ export class Board {
     this.target = new THREE.Mesh(ring, toon(0xff4d4d, { emissive: 0x601010 }));
     this.target.visible = false;
     this.group.add(this.hover, this.select, this.target);
+
+    this.want = landWear(s);
+    const same = from && from.shown.wear.length === tiles.length;
+    this.shown = same
+      ? { wear: from.shown.wear.slice(), bloom: from.shown.bloom.slice() }
+      : { wear: this.want.wear.slice(), bloom: this.want.bloom.slice() };
+    this.sick = same ? from.sick : sickness(s.health);
+    this.paint(new Uint8Array(tiles.length).fill(1));
+  }
+
+  /** The planet or a city changed: the land's look sets off toward its new wear. */
+  setWear(): void {
+    this.want = landWear(this.s);
+  }
+
+  /** By city id: how dirty its air is. */
+  get smog(): Map<number, number> {
+    return this.want.smog;
+  }
+
+  private paint(moved: Uint8Array): void {
+    const { wear, bloom } = this.shown;
+    this.ground.forEach((c, i) => {
+      if (moved[i]) this.tileMesh.setColorAt(i, C1.copy(c).lerp(C2.setHex(WORN[this.s.tiles[i].t]), wear[i]));
+    });
+    if (this.tileMesh.instanceColor) this.tileMesh.instanceColor.needsUpdate = true;
+    for (const l of this.living) l.paint(wear, bloom, moved);
+    (this.water.material as THREE.MeshToonMaterial).color.copy(SEA).lerp(SEA_WORN, this.sick);
+    (this.floor.material as THREE.MeshToonMaterial).color.copy(DEEP).lerp(DEEP_WORN, this.sick);
+  }
+
+  /** Moves the look toward the real wear, a few times a second, and only where it still differs. */
+  private fade(dt: number): void {
+    this.paintIn -= dt;
+    if (this.paintIn > 0) return;
+    this.paintIn = 0.1;
+    const { wear, bloom } = this.shown, w = this.want, moved = new Uint8Array(wear.length);
+    const goal = sickness(this.s.health);
+    let any = Math.abs(goal - this.sick) > 0.002;
+    this.sick += Math.max(-0.03, Math.min(0.03, goal - this.sick));
+    const to = (a: Float32Array, b: Float32Array, i: number) => {
+      const d = b[i] - a[i];
+      if (Math.abs(d) < 0.002) return;
+      a[i] += Math.max(-0.04, Math.min(0.04, d));
+      moved[i] = 1;
+      any = true;
+    };
+    for (let i = 0; i < wear.length; i++) {
+      to(wear, w.wear, i);
+      to(bloom, w.bloom, i);
+    }
+    if (any) this.paint(moved);
   }
 
   /**
@@ -248,8 +376,10 @@ export class Board {
     this.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
-    this.water.geometry.dispose();
-    this.floor.geometry.dispose();
+    for (const m of [this.water, this.floor]) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     if (this.borders) {
       this.borders.geometry.dispose();
       (this.borders.material as THREE.Material).dispose();
@@ -264,11 +394,15 @@ export class Board {
 
   private decorate(r: () => number): void {
     const { w, tiles } = this.s;
-    const crowns = new Scatter(TREE_CROWN(), 0x4f9f48), trunks = new Scatter(TREE_TRUNK(), 0x7a5536), pines = new Scatter(PINE(), 0x3f8a5a);
-    const peaks = new Scatter(PEAK(), 0x948a82), caps = new Scatter(CAP(), 0xffffff), bumps = new Scatter(BUMP(), 0x9cbf63);
-    const tufts = new Scatter(TUFT(), 0x6fbf4f), flowers = new Scatter(FLOWER(), 0xffffff), reeds = new Scatter(REED(), 0x8a9f4a);
-    const puddles = new Scatter(PUDDLE(), 0x5ab8d8), rocks = new Scatter(ROCK(), 0x8f8a86), cacti = new Scatter(CACTUS(), 0x5d9e4a);
-    const fish = new Scatter(FISH(), 0xff8c42);
+    // a city clears its own tile: no trees, hills, or reeds through its houses
+    const town = new Set(this.s.cities.map((c) => c.at));
+    const crowns = new Scatter(TREE_CROWN(), 0x4f9f48, town), trunks = new Scatter(TREE_TRUNK(), 0x7a5536, town), pines = new Scatter(PINE(), 0x3f8a5a, town);
+    const peaks = new Scatter(PEAK(), 0x948a82), caps = new Scatter(CAP(), 0xffffff), bumps = new Scatter(BUMP(), 0x9cbf63, town);
+    const tufts = new Scatter(TUFT(), 0x6fbf4f), flowers = new Scatter(FLOWER(), 0xffffff), reeds = new Scatter(REED(), 0x8a9f4a, town);
+    const puddles = new Scatter(PUDDLE(), 0x5ab8d8), rocks = new Scatter(ROCK(), 0x8f8a86, town), cacti = new Scatter(CACTUS(), 0x5d9e4a, town);
+    const fish = new Scatter(FISH(), 0xff8c42), bare = new Scatter(BARE(), 0x8a7462, town);
+    // its own dice for what withers and blooms, so the rest of the world looks as it always did
+    const r2 = rng(this.s.seed * 17 + 3);
     const rows = new Scatter(ROW(), 0xb7d84a), mounds = new Scatter(MOUND(), 0x8a7a66), adits = new Scatter(ADIT(), 0x2b2430), beams = new Scatter(BEAM(), 0x8a5a32);
     const FLOWERS = [0xff5d73, 0xffc93c, 0xffffff, 0x9b5de5, 0x4cc9f0];
     const jitter = (k = 0.5) => [(r() - 0.5) * 2 * k, (r() - 0.5) * 2 * k] as const;
@@ -292,31 +426,42 @@ export class Board {
           const n = 4 + Math.floor(r() * 3);
           for (let k = 0; k < n; k++) {
             const [x, z] = spot(0.55), s = 0.8 + r() * 0.45;
+            const at = 0.34 + r2() * 0.85; // some trees give up early, a few never do
             trunks.add(i, x, y, z, s);
-            crowns.add(i, x, y + 0.28 * s, z, new THREE.Vector3(s, s * (1 + r() * 0.3), s), 0, new THREE.Color(0x4f9f48).offsetHSL((r() - 0.5) * 0.04, 0, (r() - 0.5) * 0.08).getHex());
+            crowns.add(i, x, y + 0.28 * s, z, new THREE.Vector3(s, s * (1 + r() * 0.3), s), 0, new THREE.Color(0x4f9f48).offsetHSL((r() - 0.5) * 0.04, 0, (r() - 0.5) * 0.08).getHex(), 0, { sick: r2() < 0.5 ? 0xb0803a : 0x9a8a3f, at });
+            bare.add(i, x, y, z, s * 1.1, r2() * 6, undefined, 0, { at, up: true });
           }
           break;
         }
         case 'hills': {
-          bumps.add(i, p.x - 0.22, y - 0.05, p.z + 0.1, new THREE.Vector3(1, 0.5, 0.9), r() * 3, 0x9cbf63);
-          bumps.add(i, p.x + 0.28, y - 0.05, p.z - 0.18, new THREE.Vector3(0.8, 0.42, 0.75), r() * 3, 0x93b85c);
-          if (r() < 0.5) pines.add(i, ...withY(spot(0.5), y + 0.05), 0.8);
+          bumps.add(i, p.x - 0.22, y - 0.05, p.z + 0.1, new THREE.Vector3(1, 0.5, 0.9), r() * 3, 0x9cbf63, 0, { sick: 0x9a8a5a });
+          bumps.add(i, p.x + 0.28, y - 0.05, p.z - 0.18, new THREE.Vector3(0.8, 0.42, 0.75), r() * 3, 0x93b85c, 0, { sick: 0x91825a });
+          if (r() < 0.5) pines.add(i, ...withY(spot(0.5), y + 0.05), 0.8, 0, undefined, 0, { sick: 0x8f7a48 });
           break;
         }
         case 'mountains': {
-          peaks.add(i, p.x, y - 0.05, p.z, new THREE.Vector3(1, 1 + r() * 0.25, 1), r() * 3);
-          caps.add(i, p.x, y - 0.05, p.z, new THREE.Vector3(1, 1 + r() * 0.1, 1), r() * 3);
+          const tall = 1 + r() * 0.25, turn = r() * 3;
+          peaks.add(i, p.x, y - 0.05, p.z, new THREE.Vector3(1, tall, 1), turn);
+          r();
+          r();
+          // the snow on top fits the peak, and melts from one mountain after another
+          caps.add(i, p.x, y - 0.05 + tall * 0.955, p.z, new THREE.Vector3(1, tall, 1), turn, undefined, 0, { at: 0.25 + r2() * 0.6 });
           const [x, z] = spot(0.45);
           peaks.add(i, x, y - 0.05, z, 0.55, r() * 3, 0x8a8078);
           break;
         }
         case 'meadow': {
-          for (let k = 0; k < 4; k++) tufts.add(i, ...withY(spot(0.6), y), 0.9 + r() * 0.4);
-          for (let k = 0; k < 3; k++) flowers.add(i, ...withY(spot(0.6), y + 0.06), 1, 0, FLOWERS[Math.floor(r() * FLOWERS.length)]);
+          for (let k = 0; k < 4; k++) tufts.add(i, ...withY(spot(0.6), y), 0.9 + r() * 0.4, 0, undefined, 0, { sick: 0xb39a4e });
+          for (let k = 0; k < 3; k++) flowers.add(i, ...withY(spot(0.6), y + 0.06), 1, 0, FLOWERS[Math.floor(r() * FLOWERS.length)], 0, { bloom: r2() * 0.6 });
+          // more of them, in one colour, where a city heals the land around it
+          const own = FLOWERS[Math.floor(r2() * FLOWERS.length)];
+          for (let k = 0; k < 5; k++) flowers.add(i, p.x + (r2() - 0.5) * 1.2, y + 0.06, p.z + (r2() - 0.5) * 1.2, 1.1, 0, own, 0, { bloom: 0.76 + r2() * 0.18 });
           if (r() < 0.3) {
             const [x, z] = spot(0.5);
+            const at = 0.4 + r2() * 0.8;
             trunks.add(i, x, y, z, 0.9);
-            crowns.add(i, x, y + 0.26, z, 0.9);
+            crowns.add(i, x, y + 0.26, z, 0.9, 0, undefined, 0, { sick: 0xb0803a, at });
+            bare.add(i, x, y, z, 1, r2() * 6, undefined, 0, { at, up: true });
           }
           break;
         }
@@ -331,12 +476,12 @@ export class Board {
           break;
         }
         case 'snow': {
-          bumps.add(i, p.x, y - 0.05, p.z, new THREE.Vector3(0.9, 0.3, 0.8), r() * 3, 0xe6f0fb);
-          if (r() < 0.6) pines.add(i, ...withY(spot(0.5), y), 0.85, 0, 0x5c8f7a);
+          bumps.add(i, p.x, y - 0.05, p.z, new THREE.Vector3(0.9, 0.3, 0.8), r() * 3, 0xe6f0fb, 0, { sick: 0xc9c6b2, at: 0.45 + r2() * 0.7 });
+          if (r() < 0.6) pines.add(i, ...withY(spot(0.5), y), 0.85, 0, 0x5c8f7a, 0, { sick: 0x8f7a48 });
           break;
         }
         case 'marsh': {
-          for (let k = 0; k < 2; k++) puddles.add(i, ...withY(spot(0.4), y + 0.012), 1 + r() * 0.5);
+          for (let k = 0; k < 2; k++) puddles.add(i, ...withY(spot(0.4), y + 0.012), 1 + r() * 0.5, 0, undefined, 0, { sick: 0x6f7d58 });
           for (let k = 0; k < 7; k++) reeds.add(i, ...withY(spot(0.6), y), 1 + r() * 0.5);
           break;
         }
@@ -361,10 +506,12 @@ export class Board {
       } else if (t.bonus === 'clay') {
         bumps.add(i, ...withY(spot(0.3), y - 0.02), new THREE.Vector3(0.45, 0.35, 0.45), 0, 0xc96f3f);
       } else if (t.bonus === 'fish') {
-        for (let k = 0; k < 2; k++) fish.add(i, ...withY(spot(0.35), 0.02), 1, r() * 6);
+        for (let k = 0; k < 2; k++) fish.add(i, ...withY(spot(0.35), 0.02), 1, r() * 6, undefined, 0, { sick: 0xa88a68 });
       }
     });
     for (const sc of [crowns, trunks, pines, peaks, caps, bumps, tufts, flowers, reeds, cacti, rocks, fish, mounds, adits, beams]) sc.build(this.group);
+    bare.build(this.group);
+    this.living.push(crowns, bare, pines, caps, bumps, tufts, flowers, puddles, fish);
     rows.build(this.group, false);
     puddles.build(this.group, false);
   }
@@ -380,17 +527,18 @@ export class Board {
     tiles.forEach((t, i) => {
       if (!t.river) return;
       const p = center(i, w), y = this.tops[i] + 0.012;
-      joints.add(i, p.x, y, p.z, new THREE.Vector3(0.24, 1, 0.24));
+      joints.add(i, p.x, y, p.z, new THREE.Vector3(0.24, 1, 0.24), 0, undefined, 0, { sick: 0x86805a });
       const ends = [] as { x: number; z: number }[];
       if (t.down >= 0) ends.push(half(i, t.down));
       for (const j of neighbors(i, w, h)) if (tiles[j].river && tiles[j].down === i) ends.push(half(i, j));
       for (const e of ends) {
         const dx = e.x - p.x, dz = e.z - p.z, len = Math.hypot(dx, dz);
-        segs.add(i, (p.x + e.x) / 2, y, (p.z + e.z) / 2, new THREE.Vector3(0.22, 1, len + 0.04), Math.atan2(dx, dz));
+        segs.add(i, (p.x + e.x) / 2, y, (p.z + e.z) / 2, new THREE.Vector3(0.22, 1, len + 0.04), Math.atan2(dx, dz), undefined, 0, { sick: 0x86805a });
       }
     });
     segs.build(this.group, false);
     joints.build(this.group, false);
+    this.living.push(segs, joints);
   }
 
   /** Dirt roads: from each road tile (or city) half-way to every neighbour that has one too. */
@@ -482,7 +630,8 @@ export class Board {
       this.clouds.setMatrixAt(i, m);
     }
     this.clouds.instanceMatrix.needsUpdate = true;
-    this.water.position.y = -0.02 + Math.sin(time * 0.8) * 0.012;
+    this.fade(dt);
+    this.water.position.y = -0.02 + this.sick * SEA_RISE + Math.sin(time * 0.8) * 0.012;
     if (this.select.visible) this.select.scale.setScalar(1 + Math.sin(time * 5) * 0.04);
   }
 }

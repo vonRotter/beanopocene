@@ -154,6 +154,18 @@ Healing reverses it: with health above 70, dried and flooded tiles slowly turn b
 light change with the health, from clear and blue to hazy and brown, so the state is always
 visible without reading a number.
 
+The land shows it too (`src/render/wear.ts`; only for the eye, no rule reads it). Each tile has a wear from
+0 to 1: the planet's part (from health 90 down to 15), and more of it within 4 steps of a city that harms,
+or less round one that heals. With wear, trees turn brown and then bare one after another, flowers go,
+rivers and sea turn murky, snow melts from the peaks, and the sea stands a little higher; it all comes back
+the same way. A city with dirty air has haze over its roofs. Birds fly while health is 55 or more (one,
+two, or three flocks) and whales come up from 65. A dry year, a flood, a storm, and healing land play on
+their own tile, each with a sound.
+
+Sound (`src/ui/compose.ts`, `src/ui/music.ts`): each piece of music is written anew (a tune in three
+turns, about a minute), with 35 to 80 seconds of only wind, waves, and birds between two. The age picks the
+instruments (kalimba, reed, bells), health the scale and pace, and war adds a drum.
+
 The rivals have a stance toward the planet. One of them cares and will propose a **Green Pact**;
 the other does not, at first.
 
