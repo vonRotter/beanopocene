@@ -143,8 +143,8 @@ npm run build
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium npm run smoke
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sprout and the levels
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/planet.mjs   # the land's look, life, and the music
-URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs
-URL=http://127.0.0.1:4190/ node tests/finds.mjs   # old places, giants, great places, veterans   # choosing a world and a people, and the ice
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs   # choosing a world and a people, and the ice
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/finds.mjs   # old places, giants, great places, veterans
 ```
 
 Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workflows/pages.yml`), at
