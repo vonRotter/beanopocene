@@ -47,6 +47,9 @@ export const UNIT_ORDER: UnitKind[] = [
   'seeder', 'gardener', 'scout', 'stick', 'slinger', 'rider', 'guard', 'flinger', 'rifle', 'crawler', 'rover', 'canoe', 'steamer',
 ];
 
+/** A unit that fights (on land or at sea). */
+export const isFighterKind = (k: UnitKind): boolean => !UNITS[k].civil;
+
 export const isBoat = (u: { kind: UnitKind }): boolean => !!UNITS[u.kind].sea;
 
 export interface Unit {

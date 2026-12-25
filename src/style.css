@@ -262,6 +262,29 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .menu.levels .items button.toggle { font-size: 16px; padding: 8px 14px; background: #f1ece0; }
 .menu.levels .items button.toggle.on { background: #e5f6dc; border-color: #9fd27f; }
 
+/* new game: the world and the people */
+.menu.pause .now { text-align: center; margin: 0; font-size: 16px; }
+.menu.pause .now span { font-size: 14px; color: #6a5f7a; }
+.menu.levels .picks { display: flex; gap: 10px; margin-bottom: 14px; }
+.menu.levels .picks button { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; font: inherit; border-radius: 16px; border: 2px solid var(--edge); background: #fff; box-shadow: 0 4px 0 rgba(43, 36, 64, 0.12); cursor: pointer; }
+.menu.levels .picks button:hover, .menu.choose .one:hover { border-color: var(--accent); }
+.menu.levels .picks small { font-size: 13px; color: #8a7d5a; }
+.menu.levels .picks b { font-size: 17px; font-weight: 600; }
+.menu.choose .card { max-width: 860px; width: calc(100vw - 40px); }
+.menu.choose .body p { text-align: center; margin: 0; }
+.menu.choose .items { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.menu.choose .items button.one { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 4px; padding: 12px 14px; }
+.menu.choose .items button.one.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
+.menu.choose .one b { font-size: 19px; }
+.menu.choose .one span { font-size: 15px; line-height: 1.35; font-weight: 400; }
+.menu.choose .one .good::before { content: '+ '; color: #2f7a52; font-weight: 700; }
+.menu.choose .one .bad::before { content: '− '; color: #c0453a; font-weight: 700; }
+.menu.choose .one em { font-style: normal; font-size: 14px; color: #b8860b; font-weight: 600; }
+.menu.choose .one canvas { width: 100%; border-radius: 10px; display: block; }
+.menu.choose .items button.small { grid-column: 1 / -1; justify-self: center; }
+.menu.choose.worlds .items { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 760px) { .menu.choose.worlds .items { grid-template-columns: 1fr 1fr; } }
+
 /* Sprout, the advisor bean */
 .sprout {
   position: absolute; right: 18px; bottom: 100px; width: 380px; display: flex; gap: 10px; align-items: flex-start;

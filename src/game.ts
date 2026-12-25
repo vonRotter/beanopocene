@@ -20,24 +20,29 @@ import { changedLand, hasProject, isProject, PROJECT_KINDS, SUNROOF_HEAL, type P
 import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, PROJECT_POINTS, scoreOf, wonderCity, WONDER_KINDS, wondersOpen, type WonderKind } from './rules/wonders';
 import type { BuildingKind } from './rules/buildings';
 import {
-  buildCost, droneTiles, gardenWaiting, passengers, retireFactory, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS,
+  costFor, droneTiles, gardenWaiting, passengers, retireFactory, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS, jobTurns, cityTileYield, RIVALS,
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
 import { center, neighbors, tileAt, tileDist, within } from './rules/hex';
 import type { AskCtx, AskId, BuildId, City, GameState, Level } from './rules/state';
 import { ageOf, AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
-import { tileYield, TERRAIN } from './rules/terrain';
+import { TERRAIN } from './rules/terrain';
 import { isBoat, UNITS, type Unit } from './rules/units';
 import { hasString, t, the, yieldText, type StringKey } from './strings';
 import { css, div, Hud } from './ui/hud';
 import { musicOn, player, setMusic } from './ui/music';
 import { setSound, sfx, soundOn } from './ui/sound';
+import { drawWorld } from './ui/worldmap';
+import { noteWin, readWins } from './record';
+import { FOLKS, folkOf, iceLeft, THAW_TURN, WAY_SEEDER, worldOf, WORLDS, WORN_HEALTH, type FolkId, type WorldId } from './rules/worlds';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
 const SAVE = 'beanopocene.save';
 /** Whether a new game starts with Sprout's help (the last choice, kept per profile). */
 const HELP_PREF = 'beanopocene.help';
+/** The world and the people of the last new game (kept per profile). */
+const WORLD_PREF = 'beanopocene.world', FOLK_PREF = 'beanopocene.folk';
 /** Sprout, the advisor bean: a green bean with a leaf on top. */
 const SPROUT_SVG = '<svg viewBox="0 0 64 72" aria-hidden="true">' +
   '<path d="M33 14 C 30 6 22 3 16 6 C 22 9 26 12 33 14 Z" fill="#5fbf4a" stroke="#2f6a2a" stroke-width="2"/>' +
@@ -107,6 +112,8 @@ export class Game {
   private sprout!: HTMLElement;
   private sproutStep = -2;
   private newHelp = storeGet(HELP_PREF) !== 'off';
+  private newWorld: WorldId = WORLDS.find((w) => w === storeGet(WORLD_PREF)) ?? 'garden';
+  private newFolk: FolkId = FOLKS.find((f) => f === storeGet(FOLK_PREF)) ?? 'bean';
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -159,15 +166,17 @@ export class Game {
     });
   }
 
-  /** New game: how strong the rivals are, and whether Sprout helps. */
+  /** New game: which world and people, how strong the rivals are, and whether Sprout helps. */
   private showLevels(): void {
     const lv = (l: Level) => ({
       label: `<b>${t(`level.${l}` as StringKey)}</b><span>${t(`level.${l}Info` as StringKey)}</span>`,
       cls: `level ${l}${l === 'normal' ? ' primary' : ''}`,
-      act: () => this.start(null, undefined, l, this.newHelp),
+      act: () => this.start(null, undefined, l, this.newHelp, this.newWorld, this.newFolk),
     });
     this.hud.menu({
-      cls: 'levels', title: t('level.title'), html: `<p>${t('level.ask')}</p>`, back: () => this.showTitle(),
+      cls: 'levels', title: t('level.title'), back: () => this.showTitle(),
+      html: `<div class="picks"><button data-pick="world"><small>🌍 ${t('level.world')}</small><b>${t(`world.${this.newWorld}` as StringKey)}</b></button>` +
+        `<button data-pick="folk"><small>🫘 ${t('level.folk')}</small><b>${t(`folk.${this.newFolk}` as StringKey)}</b></button></div><p>${t('level.ask')}</p>`,
       items: [
         lv('easy'), lv('normal'), lv('hard'),
         { label: t(this.newHelp ? 'level.helpYes' : 'level.helpNo'), cls: `toggle${this.newHelp ? ' on' : ''}`, act: () => {
@@ -179,6 +188,53 @@ export class Game {
         { label: t('level.back'), cls: 'small', act: () => this.showTitle() },
       ],
     });
+    this.hud.menuRoot.querySelector('[data-pick="world"]')!.addEventListener('click', () => this.pickWorld());
+    this.hud.menuRoot.querySelector('[data-pick="folk"]')!.addEventListener('click', () => this.pickFolk());
+  }
+
+  /** The kinds of world, each with a small map. */
+  private pickWorld(): void {
+    const won = readWins().worlds;
+    const info = (w: WorldId) => t(`world.${w}Info` as StringKey, { turn: THAW_TURN, h: WORN_HEALTH });
+    this.hud.menu({
+      cls: 'choose worlds', title: t('world.title'), html: `<p>${t('world.ask')}</p>`, back: () => this.showLevels(),
+      items: [
+        ...WORLDS.map((w) => ({
+          label: `<canvas></canvas><b>${t(`world.${w}` as StringKey)}</b><span>${info(w)}</span>${this.wonText(won[w])}`,
+          cls: `one ${w}${w === this.newWorld ? ' on' : ''}`,
+          act: () => { this.newWorld = w; storeSet(WORLD_PREF, w); this.showLevels(); },
+        })),
+        { label: t('level.back'), cls: 'small', act: () => this.showLevels() },
+      ],
+    });
+    const colors = [PLAYER_COLORS[couchProfile()?.colorIndex ?? 3] ?? 0x4cc9f0, ...RIVALS.map((r) => r.color)];
+    this.hud.menuRoot.querySelectorAll('canvas').forEach((cv, k) => drawWorld(cv, WORLDS[k], colors));
+    this.hud.menuRoot.querySelector<HTMLElement>('.one.on')?.focus();
+  }
+
+  /** The peoples you can lead: what each is good and bad at. */
+  private pickFolk(): void {
+    const won = readWins().folks;
+    this.hud.menu({
+      cls: 'choose folks', title: t('folk.title'), html: `<p>${t('folk.ask')}</p>`, back: () => this.showLevels(),
+      items: [
+        ...FOLKS.map((f) => {
+          const bad = t(`folk.${f}Bad` as StringKey);
+          return {
+            label: `<b>${t(`folk.${f}` as StringKey)}</b><span class="good">${t(`folk.${f}Good` as StringKey, { seeder: WAY_SEEDER })}</span>` +
+              `${bad ? `<span class="bad">${bad}</span>` : ''}${this.wonText(won[f])}`,
+            cls: `one ${f}${f === this.newFolk ? ' on' : ''}`,
+            act: () => { this.newFolk = f; storeSet(FOLK_PREF, f); this.showLevels(); },
+          };
+        }),
+        { label: t('level.back'), cls: 'small', act: () => this.showLevels() },
+      ],
+    });
+    this.hud.menuRoot.querySelector<HTMLElement>('.one.on')?.focus();
+  }
+
+  private wonText(l: Level | undefined): string {
+    return l ? `<em>${t('win.wonOn', { level: t(`level.${l}` as StringKey) })}</em>` : '';
   }
 
   private pause(): void {
@@ -192,7 +248,11 @@ export class Game {
       { label: t('pause.title2'), act: () => { this.save(); this.showTitle(); } },
     ];
     if (couch?.back) items.push({ label: t('pause.back'), act: () => this.backToIsland() });
-    this.hud.menu({ title: t('pause.title'), items, back: () => this.hud.closeMenu() });
+    // which world and people this game is, with what the people is good and bad at
+    const folk = folkOf(this.s, 0) ?? 'bean', bad = t(`folk.${folk}Bad` as StringKey);
+    const html = `<p class="now"><b>🌍 ${t(`world.${worldOf(this.s)}` as StringKey)}</b> · <b>🫘 ${t(`folk.${folk}` as StringKey)}</b><br>` +
+      `<span>${t(`folk.${folk}Good` as StringKey, { seeder: WAY_SEEDER })}${bad ? ` ${bad}` : ''}</span></p>`;
+    this.hud.menu({ cls: 'pause', title: t('pause.title'), html, items, back: () => this.hud.closeMenu() });
   }
 
   private toggleHelp(): void {
@@ -294,6 +354,7 @@ export class Game {
     if (!this.s || this.demo) return;
     storeSet(SAVE, JSON.stringify(this.s));
     tellIsland(doneIn(this.s));
+    noteWin(this.s);
   }
 
   private showDemo(): void {
@@ -309,13 +370,13 @@ export class Game {
   }
 
   /** Starts a saved game, or a new one (null). */
-  start(saved: GameState | null, seed = Math.floor(Math.random() * 1e9), level: Level = 'normal', help = false): void {
+  start(saved: GameState | null, seed = Math.floor(Math.random() * 1e9), level: Level = 'normal', help = false, world: WorldId = 'garden', folk: FolkId = 'bean'): void {
     this.hud.closeMenu();
     this.demo = false;
     this.distGoal = 15;
     const prof = couchProfile();
     const color = PLAYER_COLORS[prof?.colorIndex ?? 3] ?? 0x4cc9f0;
-    this.s = saved ?? newGame(seed, { leader: prof?.name || couch?.name || '', color }, level, help);
+    this.s = saved ?? newGame(seed, { leader: prof?.name || couch?.name || '', color }, level, help, world, folk);
     this.sproutStep = -2;
     this.queue.length = 0;
     this.build();
@@ -668,7 +729,10 @@ export class Game {
       if (this.known.has(id)) continue;
       this.known.add(id);
       const p = s.players[id];
-      this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${t('toast.met', { people: the(p.people), leader: p.leader })}`, 6);
+      const cap = s.cities.find((c) => c.owner === id && c.capital)?.at ?? -1;
+      // on the Isles a canoe of theirs came by (nobody of yours is near them)
+      const boat = worldOf(s) === 'islands' && cap >= 0 && !s.units.some((u) => u.owner === 0 && tileDist(u.at, cap, s.w) <= 5);
+      this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${t(boat ? 'toast.metByBoat' : 'toast.met', { people: the(p.people), leader: p.leader })}`, 6);
     }
     this.sync();
   }
@@ -776,7 +840,7 @@ export class Game {
     const ev = [...mine.ev, ...worldTurn(s)];
     sfx('turn');
     // a farm, mine, road, or cleared forest you can see changes the board
-    const changes = ['jobDone', 'dry', 'flood', 'storm', 'green', 'founded'];
+    const changes = ['jobDone', 'dry', 'flood', 'storm', 'green', 'founded', 'thaw'];
     const seenNow = (i: number) => i >= 0 && !!s.players[0].seen[i];
     if (ev.some((e) => (changes.includes(e.kind) && e.at !== undefined && seenNow(e.at)) || e.tiles?.some(seenNow))) this.rebuildBoard();
     this.sync();
@@ -997,6 +1061,17 @@ export class Game {
           ],
           back: () => this.menuDone(),
         }));
+        return;
+      }
+      case 'thaw': {
+        const at = e.at ?? -1;
+        // (the turn has moved on by now)
+        if (s.turn === THAW_TURN + 1) this.hud.toast(`❄️ ${t('thaw.first')}`, 9);
+        else if (!iceLeft(s)) this.hud.toast(`❄️ ${t('thaw.last')}`, 6);
+        if (at < 0 || !s.players[0].seen[at]) return;
+        this.life.event('green', at);
+        const near = s.cities.find((c) => c.owner === 0 && tileDist(c.at, at, s.w) <= 2);
+        if (near) this.hud.toast(`❄️ ${t('thaw.near', { name: near.name, land: t(`terrain.${s.tiles[at].t}` as StringKey).toLowerCase() })}`, 4);
         return;
       }
       case 'dry': case 'flood': case 'storm': case 'green': {
@@ -1298,7 +1373,7 @@ export class Game {
     const mine = o.player === 0;
     const items = [
       { label: t('victory.keep'), cls: 'primary', act: () => this.menuDone() },
-      { label: t('victory.new'), cls: '', act: () => this.start(null) },
+      { label: t('victory.new'), cls: '', act: () => this.showLevels() },
     ];
     if (couch?.back) items.push({ label: t('title.back'), cls: '', act: () => this.backToIsland() });
     const sc = scoreOf(s, o.player).total;
@@ -1529,7 +1604,7 @@ export class Game {
           // work that cannot be done here stays small: its name, with the reason on hover
           return no
             ? `<button data-job="${j}" class="no" disabled title="${tip}"><b>${t(`job.${j}` as StringKey)}</b></button>`
-            : `<button data-job="${j}" title="${tip}"><b>${t(`job.${j}` as StringKey)}</b><span>${t(`jobInfo.${j}` as StringKey)} · ${this.turnsText(JOB_TURNS[j])}</span></button>`;
+            : `<button data-job="${j}" title="${tip}"><b>${t(`job.${j}` as StringKey)}</b><span>${t(`jobInfo.${j}` as StringKey)} · ${this.turnsText(jobTurns(s, u.owner, j))}</span></button>`;
         }).join('');
         if (list) jobs = `<p class="sub">${t('act.work')}</p><div class="builds jobs">${list}</div>`;
       }
@@ -1588,7 +1663,7 @@ export class Game {
       const blds = opts.filter((id) => !isUnit(id) && !isWonder(id)).map(btn).join('');
       const wonders = opts.filter(isWonder).map(btn).join('');
       const projects = opts.filter(isProject).map(btn).join('');
-      const cost = c.build ? buildCost(c.build) : 1;
+      const cost = c.build ? costFor(s, c.owner, c.build) : 1;
       const has = (c.blds.length ? `<p class="info has">${t('city.has', { list: c.blds.map((k: BuildingKind) => t(`bld.${k}` as StringKey)).join(', ') })}</p>` : '') +
         (c.wonders.length ? `<p class="info has wonders">🏛 ${t('city.hasWonders', { list: c.wonders.map((k) => t(`wonder.${k}` as StringKey)).join(', ') })}</p>` : '');
       const doing = c.build ? `${this.buildName(c.build)}: ${c.work} / ${cost}` : t('city.nothing');
@@ -1640,7 +1715,7 @@ export class Game {
   private tileHtml(i: number, big = false): string {
     const s = this.s!;
     if (!s.players[0].seen[i]) return `<p class="info">${t('tile.cloud')}</p>`;
-    const tile = s.tiles[i], y = tileYield(tile);
+    const tile = s.tiles[i], y = cityTileYield(s, 0, i);
     const extras = [
       tile.river ? t('tile.river') : '', tile.bonus ? t(`bonus.${tile.bonus}` as StringKey) : '',
       tile.imp ? t(`tile.${tile.imp}` as StringKey) : '', tile.road ? t('tile.road') : '',
@@ -1654,8 +1729,10 @@ export class Game {
     const foeLine = foes.length
       ? `<p class="theirs"><b style="color:${css(s.players[foes[0].owner].color)}">●</b> ${foes.map((u) => t(`unit.${u.kind}` as StringKey) + (u.hp < 10 ? ` (${u.hp}/10)` : '')).join(', ')}</p>`
       : '';
+    const land0 = tile.ice ?? tile.was;
+    const under = land0 ? `<p class="info under">${t(tile.ice ? 'tile.ice' : 'tile.was', { land: t(`terrain.${land0}` as StringKey).toLowerCase() })}</p>` : '';
     const enter = TERRAIN[tile.t].land && TERRAIN[tile.t].move === 0 ? ` · ${t('tile.noEnter')}` : '';
-    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${who}${landLine}${foeLine}`;
+    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${under}${who}${landLine}${foeLine}`;
   }
 
   // ================================================================ camera and input

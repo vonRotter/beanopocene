@@ -3,6 +3,7 @@
 
 import { neighbors, tileDist, within } from './hex';
 import { rng, pickInt } from './rng';
+import { freeze, isleShape, LAND, SNOW_FROM, wearOut, type WorldId } from './worlds';
 import { TERRAIN, tileYield, type Bonus, type Terrain, type Tile } from './terrain';
 
 export interface World {
@@ -31,21 +32,21 @@ function fbm(n: (x: number, y: number) => number, x: number, y: number): number 
   return (n(x, y) * 4 + n(x * 2.1 + 17, y * 2.1 + 9) * 2 + n(x * 4.3 + 31, y * 4.3 + 5)) / 7;
 }
 
-const LAND_SHARE = 0.46;
-
-export function generate(seed: number, w = 30, h = 20, peoples = 3): World {
+export function generate(seed: number, w = 30, h = 20, peoples = 3, kind: WorldId = 'garden'): World {
   // a seed whose start tiles do not work out tries the next one (rare)
   for (let k = 0; k < 40; k++) {
-    const world = attempt(seed + k * 7919, w, h, peoples);
+    const world = attempt(seed + k * 7919, w, h, peoples, kind);
     if (world) return world;
   }
   throw new Error('no world with room for every people');
 }
 
-function attempt(seed: number, w: number, h: number, peoples: number): World | null {
+function attempt(seed: number, w: number, h: number, peoples: number, kind: WorldId): World | null {
+  const { share, grain } = LAND[kind];
   const r = rng(seed);
   const nE = noise(r), nM = noise(r);
   const n = w * h;
+  const isles = kind === 'islands' ? isleShape(r, w, h) : null;
   const elev = new Float32Array(n), wet = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const c = i % w, rr = (i - c) / w;
@@ -53,12 +54,13 @@ function attempt(seed: number, w: number, h: number, peoples: number): World | n
     // edges sink into the sea, so the map ends in water
     const ex = Math.min(x, w - 1 - x) / 3.5, ey = Math.min(rr, h - 1 - rr) / 2.5;
     const edge = Math.min(1, Math.min(ex, ey));
-    elev[i] = fbm(nE, x * 0.16, y * 0.16) * (0.35 + 0.65 * edge) - (1 - edge) * 0.25;
+    elev[i] = fbm(nE, x * grain, y * grain) * (0.35 + 0.65 * edge) - (1 - edge) * 0.25;
+    if (isles) elev[i] = elev[i] * 0.55 + isles(x, y);
     wet[i] = fbm(nM, x * 0.2 + 40, y * 0.2 + 40);
   }
   const sorted = Array.from(elev).sort((a, b) => b - a);
-  const sea = sorted[Math.floor(n * LAND_SHARE)];
-  const landSorted = sorted.slice(0, Math.floor(n * LAND_SHARE));
+  const sea = sorted[Math.floor(n * share)];
+  const landSorted = sorted.slice(0, Math.floor(n * share));
   const peak = landSorted[Math.floor(landSorted.length * 0.06)];
   const hill = landSorted[Math.floor(landSorted.length * 0.22)];
   const wetSorted = Array.from(wet).sort((a, b) => a - b);
@@ -72,7 +74,7 @@ function attempt(seed: number, w: number, h: number, peoples: number): World | n
     let t: Terrain;
     if (e < sea) t = 'ocean';
     else if (e > peak) t = 'mountains';
-    else if (lat > 0.74) t = 'snow';
+    else if (lat > SNOW_FROM) t = 'snow';
     else if (e > hill) t = 'hills';
     else if (m > swamp && e < sea + (hill - sea) * 0.3) t = 'marsh';
     else if (m > soggy) t = 'forest';
@@ -91,7 +93,10 @@ function attempt(seed: number, w: number, h: number, peoples: number): World | n
 
   rivers(tiles, elev, wet, w, h, r);
   bonuses(tiles, w, h, r);
-  const starts = pickStarts(tiles, w, h, peoples, r);
+  if (kind === 'ice') freeze(tiles, w, h);
+  const starts = pickStarts(tiles, w, h, peoples, r, !!isles);
+  // the land round the first cities is spared, so nobody starts in a desert
+  if (kind === 'worn' && starts) wearOut(tiles, new Set(starts.flatMap((i) => within(i, 1, w, h))), r);
   return starts ? { w, h, tiles, starts } : null;
 }
 
@@ -146,6 +151,9 @@ function bonuses(tiles: Tile[], w: number, h: number, r: () => number): void {
   }
 }
 
+/** On the Isles every people starts on an island of its own with at least this much land. */
+const OWN_LAND = 48;
+
 const GOOD_START: Terrain[] = ['meadow', 'plains', 'forest', 'hills'];
 
 /** How good a place is to start: what the ground within two steps gives, and how much land there is around. */
@@ -160,10 +168,28 @@ export function startScore(tiles: Tile[], i: number, w: number, h: number): numb
   return land < 16 ? -1 : s + land * 0.5;
 }
 
-function pickStarts(tiles: Tile[], w: number, h: number, peoples: number, r: () => number): number[] | null {
+/** Which piece of land each tile belongs to (mountains join no land), or -1. */
+export function landMasses(tiles: Tile[], w: number, h: number): Int32Array {
+  const mass = new Int32Array(tiles.length).fill(-1);
+  const walk = (i: number) => TERRAIN[tiles[i].t].land && tiles[i].t !== 'mountains';
+  let k = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    if (mass[i] >= 0 || !walk(i)) continue;
+    const queue = [i];
+    mass[i] = k;
+    while (queue.length) for (const j of neighbors(queue.pop()!, w, h)) if (mass[j] < 0 && walk(j)) { mass[j] = k; queue.push(j); }
+    k++;
+  }
+  return mass;
+}
+
+function pickStarts(tiles: Tile[], w: number, h: number, peoples: number, r: () => number, ownLand = false): number[] | null {
+  const mass = ownLand ? landMasses(tiles, w, h) : null;
+  const size: number[] = [];
+  mass?.forEach((k) => { if (k >= 0) size[k] = (size[k] ?? 0) + 1; });
   const cands: { i: number; s: number }[] = [];
   for (let i = 0; i < tiles.length; i++) {
-    if (!GOOD_START.includes(tiles[i].t)) continue;
+    if (!GOOD_START.includes(tiles[i].t) || (mass && size[mass[i]] < OWN_LAND)) continue;
     const s = startScore(tiles, i, w, h);
     if (s > 0) cands.push({ i, s: s + r() * 3 });
   }
@@ -171,7 +197,7 @@ function pickStarts(tiles: Tile[], w: number, h: number, peoples: number, r: () 
   for (const gap of [11, 10, 9, 8]) {
     const out: number[] = [];
     for (const c of cands) {
-      if (out.every((o) => tileDist(o, c.i, w) >= gap)) out.push(c.i);
+      if (out.every((o) => tileDist(o, c.i, w) >= gap && (!mass || mass[o] !== mass[c.i]))) out.push(c.i);
       if (out.length === peoples) return out;
     }
   }

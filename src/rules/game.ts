@@ -7,12 +7,13 @@ import { landOwners } from './borders';
 import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
 import { isFighter, sendHome, type Fight } from './combat';
 import { askFields, atWar, breakPacts, deals, newStance } from './diplomacy';
-import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn } from './planet';
+import { addHealth, CLEAR_HARM, PLANT_HEAL, planetTurn, stageOf } from './planet';
 import { changedLand, droneSpots, DRONE_FORESTS, isProject, PROJECT_KINDS, PROJECTS, RIVER_ONCE, type ProjectKind } from './projects';
 import { CARE_HEALTH, holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
 import type { AskId, BuildId, City, GameState, Level, Player, ThreatWhy } from './state';
 import { available, buildingUnlocked, jobUnlocked, projectUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
+import { folkOf, thaw, unitCost, WAY_GROW, WORN_HEALTH, type FolkId, type WorldId } from './worlds';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
 
 export const CITY_NAMES = [
@@ -48,15 +49,28 @@ export const HARD_START = { ideas: 30, work: 15 };
 /** A people's pace: the share of its work and ideas it really gets. */
 export const paceOf = (s: GameState, owner: number): number => (s.players[owner]?.human ? 1 : RIVAL_PACE[s.level] ?? 1);
 
-export function newGame(seed: number, me: { leader: string; color: number }, level: Level = 'normal', help = false): GameState {
-  const world = generate(seed);
+/** Your people's name, and what it knows from the start. */
+export const FOLK_NAMES: Record<FolkId, string> = {
+  bean: 'The Bean Folk', wayfarers: 'The Wayfarers', kiln: 'The Kiln Folk', tellers: 'The Story Tellers', grove: 'The Grove Keepers',
+};
+export const FOLK_KNOWS: Record<FolkId, TechId[]> = { bean: [], wayfarers: ['boats'], kiln: ['fire'], tellers: ['fire'], grove: ['farming'] };
+
+export function newGame(seed: number, me: { leader: string; color: number }, level: Level = 'normal', help = false, kind: WorldId = 'garden', folk: FolkId = 'bean'): GameState {
+  const world = generate(seed, undefined, undefined, undefined, kind);
   const s: GameState = {
     v: 7, level, help: help ? 0 : -1, over: null, health: 100, stage: 0, rng: (seed ^ 0x5bd1e995) >>> 0, seed, w: world.w, h: world.h, turn: 1, tiles: world.tiles, players: [], units: [], cities: [], nextId: 1, starts: world.starts,
   };
+  s.world = kind;
+  s.folk = folk;
+  if (kind === 'worn') {
+    s.health = WORN_HEALTH;
+    s.stage = stageOf(WORN_HEALTH);
+  }
   const n = world.w * world.h;
   const player = (id: number, people: string, leader: string, color: number, human: boolean): Player =>
     ({ id, people, leader, color, human, seen: new Array(n).fill(0), nextName: 0, alive: true, known: ['gathering'], research: null, ideas: 0, projects: [] });
-  s.players.push(player(0, 'The Bean Folk', me.leader || 'You', me.color, true));
+  s.players.push(player(0, FOLK_NAMES[folk], me.leader || 'You', me.color, true));
+  s.players[0].known.push(...FOLK_KNOWS[folk]);
   RIVALS.forEach((rv, k) => s.players.push({ ...player(k + 1, rv.people, rv.leader, rv.color, false), dip: newStance(1) }));
 
   // you start with a seeder, a scout and a stick-bean; the rivals start with their first city, a stick-bean
@@ -142,9 +156,10 @@ export function moveCost(s: GameState, from: number, to: number, u?: Unit): numb
   return hasRoad(s, from) && hasRoad(s, to) ? 1 / 3 : TERRAIN[s.tiles[to].t].move;
 }
 
-/** A unit's moves each turn (Rails: one more on land). */
+/** A unit's moves each turn (Rails: one more on land; Wayfarers that never fight: one more). */
 export function maxMoves(s: GameState, u: Unit): number {
-  return UNITS[u.kind].moves + (!isBoat(u) && s.players[u.owner]?.known.includes('rails') ? 1 : 0);
+  return UNITS[u.kind].moves + (!isBoat(u) && s.players[u.owner]?.known.includes('rails') ? 1 : 0) +
+    (!isBoat(u) && UNITS[u.kind].civil && folkOf(s, u.owner) === 'wayfarers' ? 1 : 0);
 }
 
 /** Beans walk over water only by stepping into a boat at the end of a path, never through boats. */
@@ -342,18 +357,26 @@ export const cityRadius = (size: number): number => (size >= 4 ? 2 : 1);
 /** Food a city of this size needs stored to grow (without Medicine). */
 export const growNeed = (size: number): number => 10 + 5 * size;
 
-/** Food this city needs stored to grow (Medicine: a fifth less). */
+/** Food this city needs stored to grow (Medicine: a fifth less; Wayfarers: a quarter more). */
 export function needFor(s: GameState, c: City): number {
-  const n = growNeed(c.size);
-  return s.players[c.owner].known.includes('medicine') ? Math.round(n * 0.8) : n;
+  const n = growNeed(c.size) * (folkOf(s, c.owner) === 'wayfarers' ? WAY_GROW : 1);
+  return s.players[c.owner].known.includes('medicine') ? Math.round(n * 0.8) : Math.round(n);
 }
 
-/** What a tile gives to a people's city (Reed Boats: +1 food at sea; the Clockwork Hall: +1 work on mines). */
+/** What a tile gives to a people's city (Reed Boats: +1 food at sea; the Clockwork Hall and the Kiln Folk: +1 work
+ * on mines; the Grove Keepers: +1 food and -1 work in forests). */
 export function cityTileYield(s: GameState, owner: number, i: number): Yield {
   const tile = s.tiles[i];
   const y = tileYield(tile);
   if (!TERRAIN[tile.t].land && s.players[owner].known.includes('boats')) y.food += 1;
   if (tile.imp === 'mine' && holds(s, owner, 'clockwork')) y.work += 1;
+  const folk = folkOf(s, owner);
+  if (folk === 'kiln' && tile.imp === 'mine') y.work += 1;
+  if (folk === 'grove' && tile.t === 'forest') {
+    // they gather in the forest instead of cutting it
+    y.food += 1;
+    y.work -= 1;
+  }
   return y;
 }
 
@@ -364,7 +387,7 @@ export function cityTileYield(s: GameState, owner: number, i: number): Yield {
  */
 function centerYield(s: GameState, c: City): Yield {
   const y = cityTileYield(s, c.owner, c.at);
-  return { food: Math.max(2, y.food + 1), work: Math.max(1, y.work + 1), ideas: y.ideas + 1 + Math.floor(c.size / 2) };
+  return { food: Math.max(2, y.food + 1), work: Math.max(1, y.work + 1), ideas: y.ideas + 1 + Math.floor(c.size / 2) + (folkOf(s, c.owner) === 'tellers' ? 1 : 0) };
 }
 
 /**
@@ -437,11 +460,15 @@ export const isUnit = (id: BuildId): id is UnitKind => id in UNITS;
 export const buildCost = (id: BuildId): number =>
   isUnit(id) ? UNITS[id].cost : isWonder(id) ? WONDERS[id].cost : isProject(id) ? PROJECTS[id].cost : BUILDINGS[id as BuildingKind].cost;
 
+/** What it costs this people (some peoples pay more or less for some units, worlds.ts). */
+export const costFor = (s: GameState, owner: number, id: BuildId): number =>
+  isUnit(id) ? unitCost(folkOf(s, owner), id, UNITS[id].cost) : buildCost(id);
+
 /** Turns until a build is done (the current one by default). */
 export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build): number {
   if (!id) return Infinity;
   const w = cityWork(s, c).total.work;
-  return w > 0 ? Math.max(1, Math.ceil((buildCost(id) - c.work) / w)) : Infinity;
+  return w > 0 ? Math.max(1, Math.ceil((costFor(s, c.owner, id) - c.work) / w)) : Infinity;
 }
 
 /** What a city can build now: units its people know, buildings it does not have yet (a retired Factory does not
@@ -451,7 +478,7 @@ export function buildOptions(s: GameState, c: City): BuildId[] {
   const known = s.players[c.owner].known;
   return [
     ...UNIT_ORDER.filter((k) => unitUnlocked(known, k) && (!UNITS[k].sea || byWater(s, c.at))),
-    ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b) && !(b === 'factory' && c.retired)),
+    ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b) && !(b === 'factory' && (c.retired || folkOf(s, c.owner) === 'grove'))),
     ...wondersOpen(s, c.owner),
     ...projectsOpen(s, c),
   ];
@@ -549,6 +576,8 @@ export function setResearch(s: GameState, player: number, id: TechId): boolean {
 
 /** Turns each kind of work takes. */
 export const JOB_TURNS: Record<Job, number> = { farm: 4, mine: 5, road: 2, clear: 3, plant: 5 };
+/** Turns this people's Gardeners need (Grove Keepers: half, rounded up). */
+export const jobTurns = (s: GameState, owner: number, job: Job): number => (folkOf(s, owner) === 'grove' ? Math.ceil(JOB_TURNS[job] / 2) : JOB_TURNS[job]);
 /** Work a cleared forest gives the nearest city of its people (within 3 steps). */
 export const CLEAR_WORK = 10;
 
@@ -559,7 +588,8 @@ export function jobProblem(s: GameState, u: Unit, job: Job): string | null {
   const tile = s.tiles[u.at];
   const city = cityAt(s, u.at);
   switch (job) {
-    case 'farm': return city || !canFarm(tile) ? 'cannotFarm' : tile.imp === 'farm' ? 'already' : null;
+    // (the Grove Keepers live off the forest and never farm)
+    case 'farm': return city || !canFarm(tile) || folkOf(s, u.owner) === 'grove' ? 'cannotFarm' : tile.imp === 'farm' ? 'already' : null;
     case 'mine': return city || !canMine(tile) ? 'cannotMine' : tile.imp === 'mine' ? 'already' : null;
     case 'road': return hasRoad(s, u.at) ? 'already' : null;
     case 'clear': return tile.t !== 'forest' ? 'notForest' : null;
@@ -569,7 +599,7 @@ export function jobProblem(s: GameState, u: Unit, job: Job): string | null {
 
 export function startJob(s: GameState, u: Unit, job: Job): boolean {
   if (jobProblem(s, u, job)) return false;
-  u.job = { kind: job, left: JOB_TURNS[job] };
+  u.job = { kind: job, left: jobTurns(s, u.owner, job) };
   u.moves = 0;
   u.goal = -1;
   u.fortified = false;
@@ -611,7 +641,7 @@ export interface TurnEvent {
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
     | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory' | 'gardenWaits' | 'retired'
-    | 'ask' | 'askDone' | 'backDown' | 'explored';
+    | 'ask' | 'askDone' | 'backDown' | 'explored' | 'thaw';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -680,7 +710,7 @@ export function endTurn(s: GameState): TurnEvent[] {
     }
     c.work += Math.round(total.work * pace);
     if (!c.build) continue;
-    const cost = buildCost(c.build);
+    const cost = costFor(s, c.owner, c.build);
     if (c.work < cost) continue;
     if (isUnit(c.build)) {
       const def = UNITS[c.build];
@@ -731,6 +761,8 @@ export function endTurn(s: GameState): TurnEvent[] {
   }
   updateAlive(s, ev);
   for (const e of planetTurn(s)) ev.push({ kind: e.kind, city: -1, at: e.at, other: e.stage, job: e.imp });
+  // the Long Winter's ice goes back a little every turn
+  for (const at of thaw(s)) ev.push({ kind: 'thaw', city: -1, at });
   if (!s.over) {
     const w = winner(s);
     if (w) {

@@ -15,6 +15,8 @@ What works now:
 - A new game asks how strong the rivals are. **Easy:** they make three quarters of the work and ideas and never
   start a war (they fight back if you start one). **Normal:** the same rules as you. **Hard:** they start with
   some ideas and work and make a quarter more.
+- Four kinds of world (the Garden, the Scattered Isles, the Long Winter, After the Smoke) and five peoples to lead,
+  each good at something and bad at something else. A small trophy shows which you have won with, and on what level.
 - **Sprout**, an advisor bean, walks a new player through the first turn one step at a time: move the Scout,
   found a city, choose a build, choose research, end the turn. Each step waits for the player and makes the
   button to press glow. Later tips come when the game gets there (meeting a rival, the planet getting sick,
@@ -134,6 +136,7 @@ npm run build
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium npm run smoke
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sprout and the levels
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/planet.mjs   # the land's look, life, and the music
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs   # choosing a world and a people, and the ice
 ```
 
 Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workflows/pages.yml`), at

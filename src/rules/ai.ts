@@ -22,6 +22,7 @@ import type { BuildId, City, GameState, ThreatWhy } from './state';
 import { available, jobUnlocked, TECH_IDS, TECHS, type Job, type TechId } from './techs';
 import { tileYield } from './terrain';
 import { isBoat, UNITS, type Unit, type UnitKind } from './units';
+import { ISLES_MEET, worldOf } from './worlds';
 import { CARE_HEALTH, holds, isWonder, type WonderKind } from './wonders';
 
 interface Mind {
@@ -239,7 +240,8 @@ function actBoat(s: GameState, b: Unit, ev: TurnEvent[]): void {
 
 /** Peoples that have met know where each other's capital is (both ways, the same for you and the rivals). */
 export function introduce(s: GameState, r: number): void {
-  if (!met(s, r).includes(0) && !met(s, 0).includes(r)) return;
+  const byBoat = worldOf(s) === 'islands' && s.turn >= ISLES_MEET + 8 * r && s.players[r].known.includes('boats');
+  if (!byBoat && !met(s, r).includes(0) && !met(s, 0).includes(r)) return;
   for (const [who, of] of [[r, 0], [0, r]]) {
     const cap = s.cities.find((c) => c.owner === of && c.capital && c.orig === of) ?? s.cities.find((c) => c.owner === of);
     if (cap) reveal(s, who, cap.at, 1);

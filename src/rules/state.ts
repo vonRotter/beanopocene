@@ -6,6 +6,7 @@ import type { TechId } from './techs';
 import type { Tile } from './terrain';
 import type { Unit, UnitKind } from './units';
 import type { Victory, WonderKind } from './wonders';
+import type { FolkId, WorldId } from './worlds';
 
 /** What a city can build: a unit, a building, a wonder, or a planet project. */
 export type BuildId = UnitKind | BuildingKind | WonderKind | ProjectKind;
@@ -119,6 +120,9 @@ export interface GameState {
   v: 7;
   /** The rivals' level: easy rivals are slower and never start a war; hard rivals get a head start and go faster. */
   level: Level;
+  /** The kind of world, and the people you lead (worlds.ts). Not in older saves: the Garden, and the Bean Folk. */
+  world?: WorldId;
+  folk?: FolkId;
   /** Sprout's step-by-step help: the step shown now, or -1 when it is done or skipped (src/help.ts). */
   help: number;
   /** The planet's health, 100 (fresh) to 0 (see planet.ts). */

@@ -80,6 +80,43 @@ About 20 techs in three eras. Each opens units, buildings, or improvements.
 - **Spark Age** (electricity and repair): Spark (electricity), Wind and Sun, Recycling, Cleaner
   Cities, Living Planet (opens the World Garden).
 
+## Worlds and peoples
+
+Every game used to begin the same way: one kind of world, and a people with no character of its own. A new game now
+lets you choose both (`src/rules/worlds.ts`; the choice is remembered per profile). The Garden with the Bean Folk is the
+game as it was, turn for turn, and an older save is one of those. The rivals keep their own characters everywhere.
+
+| World | What is different | What it asks of you |
+|---|---|---|
+| The Garden | nothing | the basics |
+| The Scattered Isles | an island for each people (at least 48 tiles) and three small free ones; the peoples meet when a rival that knows Reed Boats comes by canoe (from turn 53) | boats early, or no land for a fourth or fifth city |
+| The Long Winter | ice over everything beyond 0.4 of the way to the poles; from turn 15 one tile thaws each turn, from the middle outwards, two while health is below 50. The tile tip says what is under the ice | plan for land that is not there yet; a sick planet gives land faster, at the usual price |
+| After the Smoke | health starts at 54, and about half the meadows, plains, and forests are worn (`was`); from health 60 one tile a turn comes back, two from 70, three from 80 | heal early, among dry years, to have good land at all |
+
+| People | Good at | Bad at |
+|---|---|---|
+| The Bean Folk | nothing special | nothing |
+| The Wayfarers | Scouts, Seeders, and Gardeners +1 move; a Seeder costs 20; know Reed Boats | cities need 25 % more food to grow |
+| The Kiln Folk | +1 work on every mine; know Fire | mines and Factories harm the planet 1.5 times as much |
+| The Story Tellers | +1 idea in every city; know Fire | fighters cost 30 % more |
+| The Grove Keepers | forests +1 food (−1 work); Gardeners twice as fast; know Farming | no farms, no Factories |
+
+A win is remembered as a small trophy on the world's and the people's card, with the hardest level won
+(`src/record.ts`). Nothing is locked behind it.
+
+**Measured** (the simulator with the player's side played by the computer, 16 seeds a line, 200 turns; "builder" has
+Lady Lima's mind). Care wins for the builder on Normal, 12 to 15 of 16 on every world and with every people. On Hard,
+where the computer wins about half:
+
+| Hard, builder | wins for you |
+|---|---|
+| Garden: Bean Folk / Wayfarers / Kiln Folk / Story Tellers / Grove Keepers | 7 / 6 / 7 / 7 / 9 |
+| Isles / Long Winter / After the Smoke, Bean Folk | 4 / 9 / 7 |
+
+The Isles on Hard are the hardest of these: Lady Lima is left alone on her island (she won 12 of 16), and the
+simulated player never sails to her. The Grove Keepers first had their extra food without losing work, and won 16 of 16
+on Normal at turn 114 instead of 143; the lost work and the ban on farms brought that to 15 of 16 at turn 130.
+
 ## Units
 
 Beans with tools and outfits. Units are defeated without injury: a beaten bean drops its tool and
@@ -467,7 +504,7 @@ light; factories smoke.
    play-through.
 
 Later, beyond milestone 1: more eras (Space Age), gamepad control, Norwegian, bigger maps, more
-rivals.
+rivals. (Kinds of world and peoples to choose came after milestone 6: see "Worlds and peoples".)
 
 ## Code layout
 

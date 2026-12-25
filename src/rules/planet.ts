@@ -9,6 +9,7 @@ import { roll } from './rng';
 import type { City, GameState } from './state';
 import { TERRAIN } from './terrain';
 import { CATCHER_SMOKE_LEFT, hasProject, SUNROOF_HEAL } from './projects';
+import { folkOf, KILN_SMOKE, worldOf } from './worlds';
 import { VAULT_HEAL } from './wonders';
 
 /** Per turn: each person in a city above size 4 (Cleaner Cities and a Recycler each halve it). */
@@ -47,6 +48,7 @@ export function cityFootprint(s: GameState, c: City): { harm: number; heal: numb
   let size = Math.max(0, c.size - 4) * CITY_HARM;
   if (known.includes('cleaner')) size *= 0.5;
   let factory = c.blds.includes('factory') ? FACTORY_HARM * (c.blds.includes('windsun') ? WINDSUN_SMOKE_LEFT : 1) : 0;
+  if (folkOf(s, c.owner) === 'kiln') factory *= KILN_SMOKE;
   if (hasProject(s, c.owner, 'smokecatch')) factory *= CATCHER_SMOKE_LEFT;
   if (c.blds.includes('recycler')) {
     size *= 0.5;
@@ -69,7 +71,7 @@ export function footprint(s: GameState): Footprint {
   for (let i = 0; i < s.tiles.length; i++) {
     if (s.tiles[i].imp !== 'mine') continue;
     const near = s.cities.filter((c) => tileDist(c.at, i, s.w) <= 3).sort((a, b) => tileDist(a.at, i, s.w) - tileDist(b.at, i, s.w))[0];
-    if (near) harm[near.owner] += MINE_HARM;
+    if (near) harm[near.owner] += MINE_HARM * (folkOf(s, near.owner) === 'kiln' ? KILN_SMOKE : 1);
   }
   for (const u of s.units) if (u.kind === 'crawler') harm[u.owner] += STEAM_HARM;
   const forests = s.tiles.filter((t) => t.t === 'forest').length * FOREST_HEAL;
@@ -155,9 +157,12 @@ export function planetTurn(s: GameState): PlanetEvent[] {
   }
   // a very sick planet: every city loses a little food
   if (st >= 3) for (const c of s.cities) c.food = Math.max(0, c.food - 1);
-  if (s.health >= 70 && roll(s) < 0.3) {
+  // a worn-out world has more to heal, and starts sooner: the land shows every step on the way back
+  const worn = worldOf(s) === 'worn';
+  const heals = worn ? (s.health >= 80 ? 3 : s.health >= 70 ? 2 : s.health >= 60 ? 1 : 0) : s.health >= 70 && roll(s) < 0.3 ? 1 : 0;
+  for (let k = 0; k < heals; k++) {
     // the land heals: a changed tile turns back
-    const i = pick(s, s.tiles.map((t, k) => (t.was ? k : -1)).filter((k) => k >= 0));
+    const i = pick(s, s.tiles.map((t, j) => (t.was ? j : -1)).filter((j) => j >= 0));
     if (i !== undefined) {
       const t = s.tiles[i];
       t.t = t.was!;

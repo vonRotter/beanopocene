@@ -49,6 +49,8 @@ export interface Tile {
   /** What the tile was before the planet's health changed it (a dry year or the sea); it turns back as health
    * returns. */
   was?: Terrain;
+  /** The ground under the ice, on the Long Winter's world (worlds.ts); it comes back when the tile thaws. */
+  ice?: Terrain;
 }
 
 export interface Yield {

@@ -10,7 +10,8 @@ import type { Terrain } from '../rules/terrain';
 import { geo, hexShape, ownToon, toon } from './look';
 import { landWear, sickness, type Wear } from './wear';
 
-const GROUND: Record<Terrain, number> = {
+/** The colour of each kind of ground on a fresh planet. */
+export const FRESH: Record<Terrain, number> = {
   meadow: 0x8fd16a, plains: 0xd9cf7c, forest: 0x6cb85c, hills: 0xa6c66e, mountains: 0x9c928a,
   desert: 0xf1d690, snow: 0xf2f6fb, marsh: 0x7fae8c, coast: 0x7fd8dc, ocean: 0x2d7fb8,
 };
@@ -212,7 +213,7 @@ export class Board {
       const p = center(i, w);
       m4.makeTranslation(p.x, this.tops[i], p.z);
       tileMesh.setMatrixAt(i, m4);
-      col.setHex(GROUND[t.t]).multiplyScalar(0.94 + r() * 0.1);
+      col.setHex(FRESH[t.t]).multiplyScalar(0.94 + r() * 0.1);
       tileMesh.setColorAt(i, col);
       this.ground.push(col.clone());
     });
