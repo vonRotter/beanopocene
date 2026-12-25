@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import type { FindKind } from '../rules/finds';
 import type { GameState } from '../rules/state';
+import { bake, moving, unbake } from './bake';
 import { PLACE_HEALTH, type PlaceId } from '../rules/terrain';
 import type { Board } from './board';
 import { geo, mesh, ownToon, toon } from './look';
@@ -31,59 +32,6 @@ const put = (g: THREE.Object3D, geom: THREE.BufferGeometry, color: number, x: nu
   g.add(m);
   return m;
 };
-
-/** Everything in these moves, or changes its colour, by itself. */
-const moving = <T extends THREE.Object3D>(o: T): T => {
-  o.userData.moving = true;
-  return o;
-};
-
-const PAINTED = toon(0xffffff).clone();
-PAINTED.vertexColors = true;
-
-/** Makes one mesh of all the still parts of a model (its colours go into the corners), and one of each part that moves
- * as a whole: a place is then drawn in a few strokes instead of thirty. */
-function bake(root: THREE.Object3D): void {
-  root.updateMatrixWorld(true);
-  const inv = root.matrixWorld.clone().invert(), m4 = new THREE.Matrix4(), v = new THREE.Vector3(), nm = new THREE.Matrix3();
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], old: THREE.Mesh[] = [], groups: THREE.Object3D[] = [];
-  const walk = (o: THREE.Object3D): void => {
-    for (const c of o.children) {
-      if (c.userData.moving) {
-        if (!(c instanceof THREE.Mesh)) groups.push(c);
-        continue;
-      }
-      if (c instanceof THREE.Mesh) {
-        const g = (c.geometry as THREE.BufferGeometry).index ? (c.geometry as THREE.BufferGeometry).toNonIndexed() : (c.geometry as THREE.BufferGeometry);
-        const p = g.getAttribute('position'), n = g.getAttribute('normal'), k = (c.material as THREE.MeshToonMaterial).color;
-        m4.multiplyMatrices(inv, c.matrixWorld);
-        nm.getNormalMatrix(m4);
-        for (let i = 0; i < p.count; i++) {
-          v.fromBufferAttribute(p, i).applyMatrix4(m4);
-          pos.push(v.x, v.y, v.z);
-          v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
-          nor.push(v.x, v.y, v.z);
-          col.push(k.r, k.g, k.b);
-        }
-        old.push(c);
-      }
-      walk(c);
-    }
-  };
-  walk(root);
-  for (const o of old) o.removeFromParent();
-  if (pos.length) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const m = mesh(g, PAINTED);
-    m.receiveShadow = true;
-    m.userData.baked = true;
-    root.add(m);
-  }
-  groups.forEach(bake);
-}
 
 function library(opened: boolean): Model {
   const g = new THREE.Group();
@@ -451,7 +399,7 @@ export class Finds {
     this.group.remove(o.m.g);
     // (shapes and shared colours are kept; only a model's own materials go)
     for (const l of o.m.life ?? []) l.m.dispose();
-    o.m.g.traverse((x) => { if (x.userData.baked) (x as THREE.Mesh).geometry.dispose(); });
+    unbake(o.m.g);
     this.shown.delete(at);
   }
 

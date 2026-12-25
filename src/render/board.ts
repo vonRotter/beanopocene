@@ -54,6 +54,8 @@ class Scatter {
   private readonly cols: THREE.Color[] = [];
   private readonly tiles: number[] = [];
   private readonly live: (Living | null)[] = [];
+  /** Taken away for now: a town stands there. */
+  private gone: Uint8Array | null = null;
   private mesh: THREE.InstancedMesh | null = null;
   /** `off`: tiles where nothing of this stands. */
   constructor(private readonly g: THREE.BufferGeometry, private readonly color: number, private readonly off: Set<number> | null = null) {}
@@ -79,6 +81,34 @@ class Scatter {
     this.mesh = m;
     return m;
   }
+  /** Takes away what stands closer to a town's houses than `room`, and gives back what no longer does. True if anything
+   * changed (then what grows must be painted again). */
+  clear(spots: { x: number; z: number; r: number }[], room: number): boolean {
+    const m = this.mesh;
+    if (!m) return false;
+    let any = false;
+    const gone = this.gone ?? (this.gone = new Uint8Array(this.mats.length));
+    this.mats.forEach((mx, k) => {
+      const x = mx.elements[12], z = mx.elements[14];
+      const g = spots.some((p) => Math.abs(p.x - x) < p.r + room && Math.abs(p.z - z) < p.r + room && Math.hypot(p.x - x, p.z - z) < p.r + room) ? 1 : 0;
+      if (g === gone[k]) return;
+      gone[k] = g;
+      m.setMatrixAt(k, g ? M1.makeScale(0, 0, 0) : mx);
+      any = true;
+    });
+    if (any) m.instanceMatrix.needsUpdate = true;
+    return any;
+  }
+  /** How high this shape (half a ball of radius 0.4) rises at a point of a tile, or -1. */
+  rise(tile: number, x: number, z: number): number {
+    let top = -1;
+    this.mats.forEach((mx, k) => {
+      if (this.tiles[k] !== tile) return;
+      const p = V1.set(x, mx.elements[13], z).applyMatrix4(M1.copy(mx).invert()), d = 0.16 - p.x * p.x - p.z * p.z;
+      if (d > 0) top = Math.max(top, V1.set(p.x, Math.sqrt(d), p.z).applyMatrix4(mx).y);
+    });
+    return top;
+  }
   /** Shows the wear of the tiles in `moved` on what grows there. */
   paint(wear: Float32Array, bloom: Float32Array, moved: Uint8Array): void {
     const m = this.mesh;
@@ -96,7 +126,7 @@ class Scatter {
       if (l.up) f = 1 - f;
       if (l.bloom !== undefined) f = Math.min(f, Math.max(0, Math.min(1, (bloom[i] - l.bloom) / 0.08)));
       if (l.at !== undefined || l.bloom !== undefined) {
-        m.setMatrixAt(k, M1.copy(this.mats[k]).scale(V1.setScalar(Math.max(0.0001, f))));
+        m.setMatrixAt(k, this.gone?.[k] ? M1.makeScale(0, 0, 0) : M1.copy(this.mats[k]).scale(V1.setScalar(Math.max(0.0001, f))));
         size = true;
       }
     });
@@ -189,6 +219,10 @@ export class Board {
   private readonly target: THREE.Mesh;
   private borders: THREE.Mesh | null = null;
   private bordersKey = '';
+  /** What grows or lies about, and how much room it needs from a house. */
+  private readonly loose: [Scatter, number][] = [];
+  private bumps!: Scatter;
+  private townsKey = '';
   readonly width: number;
   readonly depth: number;
 
@@ -387,6 +421,21 @@ export class Board {
     }
   }
 
+  /** The ground at a point of a tile: its top, or higher up a hill or a dune. */
+  groundAt(i: number, x: number, z: number): number {
+    return Math.max(this.top(i).y, this.bumps.rise(i, x, z) - 0.015);
+  }
+
+  /** Nothing grows where the towns stand (places on the board, and how much room each takes). */
+  setTowns(spots: { x: number; z: number; r: number }[]): void {
+    const key = spots.map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)}`).join();
+    if (key === this.townsKey) return;
+    this.townsKey = key;
+    let any = false;
+    for (const [sc, room] of this.loose) any = sc.clear(spots, room) || any;
+    if (any) this.paint(new Uint8Array(this.s.tiles.length).fill(1));
+  }
+
   /** Where a tile's top is on the board. */
   top(i: number): THREE.Vector3 {
     const p = center(i, this.s.w);
@@ -513,6 +562,8 @@ export class Board {
     });
     for (const sc of [crowns, trunks, pines, peaks, caps, bumps, tufts, flowers, reeds, cacti, rocks, fish, mounds, adits, beams]) sc.build(this.group);
     bare.build(this.group);
+    this.loose.push([crowns, 0.12], [trunks, 0.12], [bare, 0.12], [pines, 0.1], [tufts, 0.02], [flowers, 0.02], [reeds, 0.02], [cacti, 0.05], [rocks, 0.06], [puddles, 0.1], [peaks, 0.2]);
+    this.bumps = bumps;
     this.living.push(crowns, bare, pines, caps, bumps, tufts, flowers, puddles, fish);
     rows.build(this.group, false);
     puddles.build(this.group, false);

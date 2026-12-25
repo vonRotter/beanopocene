@@ -6,7 +6,8 @@ import { couch, couchProfile, PLAYER_COLORS, storeGet, storeSet } from './couch'
 import { doneIn, tellIsland } from './island';
 import { Board } from './render/board';
 import { Life } from './render/life';
-import { CityView, Puff, UnitView } from './render/pieces';
+import { Puff, UnitView } from './render/pieces';
+import { CityView } from './render/town';
 import { gardenerJob, worldTurn, yourTurnEnds } from './rules/ai';
 import { answerAsk, ASK_N, threatens } from './rules/asks';
 import { landOwners } from './rules/borders';
@@ -414,7 +415,10 @@ export class Game {
       this.board.dispose();
     }
     for (const v of this.units.values()) this.scene.remove(v.group);
-    for (const v of this.cities.values()) this.scene.remove(v.group);
+    for (const v of this.cities.values()) {
+      this.scene.remove(v.group);
+      v.dispose();
+    }
     this.units.clear();
     this.cities.clear();
     this.cityOwner.clear();
@@ -447,7 +451,7 @@ export class Game {
     const here = unitsAt(s, u.at).filter((o) => o.aboard < 0).sort((a, b) => a.id - b.id);
     const k = here.indexOf(u);
     const inCity = !!cityAt(s, u.at);
-    const offs = inCity ? [[0, 0.64], [0.56, 0.34], [-0.56, 0.34], [0.6, -0.3], [-0.6, -0.3]] : [[0, 0.05], [0.26, 0.22], [-0.26, 0.22], [0.26, -0.18], [-0.26, -0.18]];
+    const offs = inCity ? [[0, 0.62], [0.42, 0.45], [-0.42, 0.45], [0.66, 0.2], [-0.66, 0.2]] : [[0, 0.05], [0.26, 0.22], [-0.26, 0.22], [0.26, -0.18], [-0.26, -0.18]];
     const [dx, dz] = offs[Math.min(k, offs.length - 1)];
     // in front of an old place or a great one, not inside it
     const front = !inCity && (s.tiles[u.at].place || s.finds?.some((f) => f.at === u.at)) ? 0.5 : 0;
@@ -498,6 +502,7 @@ export class Game {
       if (v && this.cityOwner.get(c.id) !== c.owner) {
         // taken: new colours
         this.scene.remove(v.group);
+        v.dispose();
         this.cities.delete(c.id);
         v = undefined;
       }
@@ -515,10 +520,7 @@ export class Game {
           this.cityTags.set(c.id, tag);
         }
       }
-      v.setSize(c.size);
-      v.setBlds(c.blds, c.size, c.wonders, {
-        roofs: hasProject(s, c.owner, 'sunroofs'), catchers: hasProject(s, c.owner, 'smokecatch'), retired: c.retired, bloom: s.health >= CARE_HEALTH,
-      });
+      v.show(s, c, this.board!, { roofs: hasProject(s, c.owner, 'sunroofs'), catchers: hasProject(s, c.owner, 'smokecatch'), bloom: s.health >= CARE_HEALTH });
       v.group.visible = !!seen[c.at];
       const tag = this.cityTags.get(c.id)!;
       const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
@@ -528,11 +530,17 @@ export class Game {
     for (const [id, v] of this.cities) {
       if (!s.cities.some((c) => c.id === id)) {
         this.scene.remove(v.group);
+        v.dispose();
         this.cities.delete(id);
         this.cityTags.get(id)?.remove();
         this.cityTags.delete(id);
       }
     }
+    // the land gives way to the towns (the ones you have seen)
+    this.board!.setTowns(s.cities.filter((c) => seen[c.at]).flatMap((c) => {
+      const p = this.board!.top(c.at);
+      return this.cities.get(c.id)!.spots.map((o) => ({ x: p.x + o.x, z: p.z + o.z, r: o.r }));
+    }));
     this.board!.setBorders(landOwners(s), s.players.map((p) => p.color), seen);
   }
 
@@ -2095,7 +2103,7 @@ export class Game {
           if (v.group.position.distanceToSquared(want) > 1e-4) v.group.position.lerp(want, Math.min(1, dt * 10));
         }
       }
-      for (const v of this.cities.values()) v.update(this.time);
+      for (const v of this.cities.values()) v.update(this.time, dt);
       for (let k = this.puffs.length - 1; k >= 0; k--) {
         const p = this.puffs[k];
         p.update(dt);

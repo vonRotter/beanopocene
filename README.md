@@ -28,6 +28,8 @@ What works now:
 
 - A world made from a seed: continents, coasts, rivers that run to the sea, hills, mountain ridges, forests,
   marsh, desert, snow, and bonus tiles (berries, fish, clay, stone). The unexplored map is under clouds.
+- Towns that grow: every size adds houses, every building and wonder is there to see, and a big city spills over its
+  tile onto the fields, hills, and shallows around it.
 - Something to find. **Old places** left by the beans who lived here before (a library, a seed store, a watchtower, a
   camp, a beetle meadow) glitter from afar; the first people to come opens one and chooses between two uses of it. Two
   **giants** sleep on a hoard: a fighter can try to push one over, and the card shows the odds. Three **great places**

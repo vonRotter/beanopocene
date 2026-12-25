@@ -207,7 +207,20 @@ Before attacking, the game shows how likely a win is in words ("likely win", "ri
 ## Cities
 
 A city grows with food, builds one thing at a time, and works the tiles around it (one ring at
-first, two rings from size 4). It shows on the board as a cluster of bean houses that grows.
+first, two rings from size 4). It shows on the board as a town that
+grows with everything that happens to it (`src/render/townplan.ts` says where things stand, `src/render/town.ts` how
+they look):
+
+- **Every size adds houses**: three for each size up to 10, two after that. From size 4 the oldest are built two
+  storeys high, from size 8 three. The hall grows too, and the square gets a well (3), market stalls (5), and a
+  fountain (8).
+- **Every building and wonder stands there**, on a lot of its own. Walls run around the city's own tile, with a gate
+  toward each side the town can grow to.
+- **It spills over its tile**, mostly from size 4 or 5: onto the land around, up hillsides, to the foot of mountains, and
+  over the shallows on stilts. Trees and stones give way. Roads, rivers, fields' and tiles' middles, mines, old places,
+  and great places stay free, so the board can still be read. It is only the look: the rules count the city as one tile.
+- **Nothing moves about**: a town adds at its edge. A new building takes the place of a house or two, which move to the
+  edge. New things rise out of the ground.
 
 Buildings in milestone 1: Granary (food), Workshop (work), Leaf Library (ideas), Walls (defence),
 Market Hall (happiness, later), Factory (much more work, smoke), Park (heals, a happier city),
