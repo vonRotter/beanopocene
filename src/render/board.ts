@@ -396,7 +396,8 @@ export class Board {
   private decorate(r: () => number): void {
     const { w, tiles } = this.s;
     // a city clears its own tile: no trees, hills, or reeds through its houses
-    const town = new Set(this.s.cities.map((c) => c.at));
+    // (and so does an old place or a great one: finds.ts)
+    const town = new Set([...this.s.cities.map((c) => c.at), ...(this.s.finds ?? []).map((f) => f.at), ...(this.s.sights ?? []).map((g) => g.at)]);
     const crowns = new Scatter(TREE_CROWN(), 0x4f9f48, town), trunks = new Scatter(TREE_TRUNK(), 0x7a5536, town), pines = new Scatter(PINE(), 0x3f8a5a, town);
     const peaks = new Scatter(PEAK(), 0x948a82), caps = new Scatter(CAP(), 0xffffff), bumps = new Scatter(BUMP(), 0x9cbf63, town);
     const tufts = new Scatter(TUFT(), 0x6fbf4f), flowers = new Scatter(FLOWER(), 0xffffff), reeds = new Scatter(REED(), 0x8a9f4a, town);

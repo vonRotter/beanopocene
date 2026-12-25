@@ -28,6 +28,13 @@ What works now:
 
 - A world made from a seed: continents, coasts, rivers that run to the sea, hills, mountain ridges, forests,
   marsh, desert, snow, and bonus tiles (berries, fish, clay, stone). The unexplored map is under clouds.
+- Something to find. **Old places** left by the beans who lived here before (a library, a seed store, a watchtower, a
+  camp, a beetle meadow) glitter from afar; the first people to come opens one and chooses between two uses of it. Two
+  **giants** sleep on a hoard: a fighter can try to push one over, and the card shows the odds. Three **great places**
+  of nature give much to the city that works them, and half when the planet is below 60. Each old place you open has
+  one of eight pages of the old beans' story; the pages stay with the profile and can be read in the pause menu.
+- Veterans: a fighter gets a name and a star with its first win, a second star with its third, and for each star you
+  choose what it is good at (bold, steady, quick, or healer). It keeps them when it is upgraded.
 - Your people start with a seeder, a scout, and a stick-bean. Move them (a path is shown first; click again to
   go), found cities, and choose what each city builds. A walk over several turns takes its next steps when you end
   each turn, so at the start of a turn you see where the bean is and can send it elsewhere or stop it.
@@ -136,7 +143,8 @@ npm run build
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium npm run smoke
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sprout and the levels
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/planet.mjs   # the land's look, life, and the music
-URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs   # choosing a world and a people, and the ice
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs
+URL=http://127.0.0.1:4190/ node tests/finds.mjs   # old places, giants, great places, veterans   # choosing a world and a people, and the ice
 ```
 
 Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workflows/pages.yml`), at

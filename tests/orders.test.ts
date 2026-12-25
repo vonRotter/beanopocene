@@ -13,6 +13,7 @@ import { WONDERS } from '../src/rules/wonders';
 
 function fresh(seed = 2026): { s: GameState; c: City } {
   const s = newGame(seed, { leader: 'T', color: 0x4cc9f0 });
+  s.finds = []; // (a walk stops at an old place: finds.test.ts)
   const c = foundCity(s, s.units.find((u) => u.owner === 0 && u.kind === 'seeder')!)!;
   return { s, c };
 }

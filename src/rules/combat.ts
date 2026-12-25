@@ -9,6 +9,7 @@ import { neighbors, tileDist } from './hex';
 import { roll } from './rng';
 import type { City, GameState } from './state';
 import { isBoat, UNITS, type Unit, type UnitKind } from './units';
+import { attackOf, has, noteWin, STEADY } from './vets';
 
 /** Health lost by the loser of a round. */
 export const DAMAGE = 3;
@@ -27,7 +28,7 @@ export function groundBonus(s: GameState, i: number): number {
 
 /** A unit's defence where it stands: ground, fortified (in a city a unit is always ready), and walls. */
 export function defenseOf(s: GameState, d: Unit): number {
-  let v = UNITS[d.kind].defense * groundBonus(s, d.at);
+  let v = UNITS[d.kind].defense * groundBonus(s, d.at) * (has(d, 'steady') ? STEADY : 1);
   const c = cityOn(s, d.at);
   if (d.fortified || c) v *= 1.5;
   if (c?.blds.includes('walls')) v *= 2;
@@ -69,7 +70,7 @@ const choose = (n: number, k: number): number => {
 export function winChance(s: GameState, a: Unit, at: number): number {
   const d = defenderAt(s, at, a.owner);
   if (!d) return 1;
-  const A = UNITS[a.kind].attack, D = defenseOf(s, d);
+  const A = attackOf(a), D = defenseOf(s, d);
   const p = A / (A + D);
   const need = Math.ceil(d.hp / DAMAGE);
   if (isThrow(s, a, at)) {
@@ -96,6 +97,8 @@ export interface Fight {
   /** The attacker won (for a throw: the defender is out). */
   won: boolean;
   thrown: boolean;
+  /** The unit that earned a star by it (vets.ts). */
+  star?: number;
 }
 
 /**
@@ -106,7 +109,7 @@ export interface Fight {
 export function fight(s: GameState, a: Unit, at: number): Fight | null {
   const d = defenderAt(s, at, a.owner);
   if (!d || !inRange(s, a, at) || a.moves <= 1e-6 || !atWar(s, a.owner, d.owner)) return null;
-  const A = UNITS[a.kind].attack, D = defenseOf(s, d);
+  const A = attackOf(a), D = defenseOf(s, d);
   const p = A / (A + D);
   const thrown = isThrow(s, a, at);
   if (thrown) {
@@ -125,6 +128,9 @@ export function fight(s: GameState, a: Unit, at: number): Fight | null {
     attacker: { id: a.id, owner: a.owner, kind: a.kind, hp: a.hp },
     defender: { id: d.id, owner: d.owner, kind: d.kind, hp: d.hp },
   };
+  // whoever sent the other home has won a fight (a throw that only hurt is no win for anybody)
+  const best = won ? a : thrown ? null : d;
+  if (best && noteWin(s, best)) out.star = best.id;
   if (won) sink(s, d);
   else if (!thrown) sink(s, a);
   a.moves = 0;

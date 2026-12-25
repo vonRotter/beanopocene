@@ -12,7 +12,9 @@ import { changedLand, droneSpots, DRONE_FORESTS, isProject, PROJECT_KINDS, PROJE
 import { CARE_HEALTH, holds, isWonder, POD_WORK, STORY_IDEAS, winner, WONDERS, wondersOpen, type Victory, type WonderKind } from './wonders';
 import type { AskId, BuildId, City, GameState, Level, Player, ThreatWhy } from './state';
 import { available, buildingUnlocked, jobUnlocked, projectUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
-import { canFarm, canMine, TERRAIN, tileYield, type Yield } from './terrain';
+import { canFarm, canMine, PLACE, PLACE_HEALTH, TERRAIN, tileYield, type Yield } from './terrain';
+import { findAt, noteSights, openFind, placeFinds, restGiants, rivalPick, type FindKind } from './finds';
+import { has, HEAL } from './vets';
 import { folkOf, thaw, unitCost, WAY_GROW, WORN_HEALTH, type FolkId, type WorldId } from './worlds';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
 
@@ -90,6 +92,7 @@ export function newGame(seed: number, me: { leader: string; color: number }, lev
       s.cities[s.cities.length - 1].work = HARD_START.work;
     }
   }
+  placeFinds(s);
   for (const u of s.units) reveal(s, u.owner, u.at, UNITS[u.kind].sight + 1);
   return s;
 }
@@ -159,7 +162,7 @@ export function moveCost(s: GameState, from: number, to: number, u?: Unit): numb
 /** A unit's moves each turn (Rails: one more on land; Wayfarers that never fight: one more). */
 export function maxMoves(s: GameState, u: Unit): number {
   return UNITS[u.kind].moves + (!isBoat(u) && s.players[u.owner]?.known.includes('rails') ? 1 : 0) +
-    (!isBoat(u) && UNITS[u.kind].civil && folkOf(s, u.owner) === 'wayfarers' ? 1 : 0);
+    (!isBoat(u) && UNITS[u.kind].civil && folkOf(s, u.owner) === 'wayfarers' ? 1 : 0) + (has(u, 'quick') ? 1 : 0);
 }
 
 /** Beans walk over water only by stepping into a boat at the end of a path, never through boats. */
@@ -264,6 +267,20 @@ export function step(s: GameState, u: Unit, to: number, ev: TurnEvent[] = []): b
   u.fortified = false;
   u.job = null;
   reveal(s, u.owner, to, sight(s, u));
+  noteSights(s, u.owner, ev);
+  const f = findAt(s, to);
+  if (f && !isBoat(u)) {
+    if (s.players[u.owner].human) {
+      // you choose what to do with it: the walk stops here (a place left for later is only walked past, unless you sent the bean to it)
+      if (!f.left || u.goal === to) {
+        u.goal = -1;
+        ev.push({ kind: 'find', city: -1, owner: u.owner, at: to, who: u.id, find: f.kind });
+      }
+    } else if (f.kind !== 'den') {
+      const tiles = openFind(s, u, f, rivalPick(s, u, f), ev);
+      ev.push({ kind: 'findTaken', city: -1, owner: u.owner, at: to, find: f.kind, tiles });
+    }
+  }
   return true;
 }
 
@@ -297,6 +314,8 @@ export function vision(s: GameState, p: number): Uint8Array {
 export function foundProblem(s: GameState, u: Unit): string | null {
   if (u.kind !== 'seeder') return 'notSeeder';
   if (!canStand(s, u.at)) return 'badGround';
+  if (s.tiles[u.at].place) return 'onPlace';
+  if (findAt(s, u.at)) return 'onFind';
   if (s.cities.some((c) => tileDist(c.at, u.at, s.w) < CITY_GAP)) return 'tooClose';
   const land = landOwners(s)[u.at];
   if (land >= 0 && land !== u.owner) return 'theirLand';
@@ -370,6 +389,12 @@ export function cityTileYield(s: GameState, owner: number, i: number): Yield {
   const y = tileYield(tile);
   if (!TERRAIN[tile.t].land && s.players[owner].known.includes('boats')) y.food += 1;
   if (tile.imp === 'mine' && holds(s, owner, 'clockwork')) y.work += 1;
+  if (tile.place) {
+    const g = PLACE[tile.place], k = s.health >= PLACE_HEALTH ? 1 : 0.5;
+    y.food += g.food * k;
+    y.work += g.work * k;
+    y.ideas += g.ideas * k;
+  }
   const folk = folkOf(s, owner);
   if (folk === 'kiln' && tile.imp === 'mine') y.work += 1;
   if (folk === 'grove' && tile.t === 'forest') {
@@ -587,6 +612,8 @@ export function jobProblem(s: GameState, u: Unit, job: Job): string | null {
   if (!jobUnlocked(s.players[u.owner].known, job)) return 'notKnown';
   const tile = s.tiles[u.at];
   const city = cityAt(s, u.at);
+  // a great place stays as it is (a road may lead there)
+  if (tile.place && job !== 'road') return 'onPlace';
   switch (job) {
     // (the Grove Keepers live off the forest and never farm)
     case 'farm': return city || !canFarm(tile) || folkOf(s, u.owner) === 'grove' ? 'cannotFarm' : tile.imp === 'farm' ? 'already' : null;
@@ -641,7 +668,7 @@ export interface TurnEvent {
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
     | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory' | 'gardenWaits' | 'retired'
-    | 'ask' | 'askDone' | 'backDown' | 'explored' | 'thaw';
+    | 'ask' | 'askDone' | 'backDown' | 'explored' | 'thaw' | 'find' | 'findTaken' | 'sight';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -672,6 +699,9 @@ export interface TurnEvent {
   why?: ThreatWhy;
   /** Why a Scout that explored by itself stopped ('explored'): nothing left it can safely reach, or it met a people. */
   stop?: 'done' | 'met';
+  /** One of your units came to an old place ('find'), or a rival opened one ('findTaken'). */
+  find?: FindKind;
+  who?: number;
   /** For 'wonder': the cities (of any people) that were building it too and stopped. */
   lost?: number[];
 }
@@ -759,6 +789,12 @@ export function endTurn(s: GameState): TurnEvent[] {
     const home = cityAt(s, u.at)?.owner === u.owner;
     if (u.hp < 10) u.hp = Math.min(10, u.hp + (home ? 3 : u.fortified ? 2 : 1));
   }
+  // healers look after whoever stands by them
+  for (const h of s.units.filter((u) => has(u, 'healer'))) {
+    for (const u of s.units) if (u.owner === h.owner && u.hp < 10 && tileDist(u.at, h.at, s.w) <= 1) u.hp = Math.min(10, u.hp + HEAL);
+  }
+  restGiants(s);
+  for (const p of s.players) noteSights(s, p.id, ev);
   updateAlive(s, ev);
   for (const e of planetTurn(s)) ev.push({ kind: e.kind, city: -1, at: e.at, other: e.stage, job: e.imp });
   // the Long Winter's ice goes back a little every turn

@@ -53,6 +53,8 @@ try {
   if (await page.isVisible('.menu.levels button.toggle.on')) fail('the toggle should turn Sprout off');
   await page.click('.menu.levels button.toggle');
   await page.click('.menu.levels button.level.easy');
+  // (old places and great places bring cards of their own: finds.mjs)
+  await page.evaluate(() => Object.assign(window.__bp.state(), { finds: [], sights: [] }));
   await page.waitForTimeout(1500);
   let s = await st();
   if (s.level !== 'easy') fail(`level should be easy, is ${s.level}`);

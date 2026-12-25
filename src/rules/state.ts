@@ -144,4 +144,7 @@ export interface GameState {
   starts: number[];
   /** Set once someone has won (the game can go on after it). */
   over: { player: number; how: Victory } | null;
+  /** Old places and great places (finds.ts). Not in saves from before they came. */
+  finds?: import('./finds').Find[];
+  sights?: import('./finds').Sight[];
 }

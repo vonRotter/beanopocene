@@ -15,12 +15,13 @@ import {
   boatAt, buildOptions, byWater, canEnter, canStand, cityAt, cityWork, CITY_GAP, endTurn, findPath, foundCity, isUnit, isWater, jobProblem, met,
   maxMoves, moveCost, passengers, retireFactory, reveal, sight, startJob, step, turnsToBuild, upgrade, vision, walkOn, walkToGoal, type TurnEvent, type Walk,
 } from './game';
+import { findAt, findWay } from './finds';
 import type { ProjectKind } from './projects';
 import { neighbors, tileDist, within } from './hex';
 import { roll } from './rng';
 import type { BuildId, City, GameState, ThreatWhy } from './state';
 import { available, jobUnlocked, TECH_IDS, TECHS, type Job, type TechId } from './techs';
-import { tileYield } from './terrain';
+import { PLACE, tileYield } from './terrain';
 import { isBoat, UNITS, type Unit, type UnitKind } from './units';
 import { ISLES_MEET, worldOf } from './worlds';
 import { CARE_HEALTH, holds, isWonder, type WonderKind } from './wonders';
@@ -457,14 +458,15 @@ function retires(s: GameState, c: City): boolean {
 function siteValue(s: GameState, j: number): number {
   let v = 0;
   for (const k of within(j, 1, s.w, s.h)) {
-    const y = tileYield(s.tiles[k]);
+    const y = tileYield(s.tiles[k]), g = s.tiles[k].place;
     v += y.food * 1.5 + y.work + y.ideas * 0.5;
+    if (g) v += (PLACE[g].food + PLACE[g].work + PLACE[g].ideas) * 1.2;
   }
   return v + (s.tiles[j].river ? 1.5 : 0);
 }
 
 function siteOk(s: GameState, r: number, j: number, land: Int32Array): boolean {
-  if (!canStand(s, j) || s.tiles[j].t === 'marsh') return false;
+  if (!canStand(s, j) || s.tiles[j].t === 'marsh' || s.tiles[j].place || findAt(s, j)?.kind === 'den') return false;
   if (s.cities.some((c) => tileDist(c.at, j, s.w) < CITY_GAP)) return false;
   if (land[j] >= 0 && land[j] !== r) return false;
   return !s.units.some((u) => u.at === j && u.owner !== r);
@@ -519,6 +521,13 @@ function actSeeder(s: GameState, u: Unit, ev: TurnEvent[]): void {
 /** Walks toward the nearest edge of what its people have seen; with nothing left to see nearby, it goes home. */
 function actScout(s: GameState, u: Unit, ev: TurnEvent[]): void {
   const seen = s.players[u.owner].seen;
+  // an old place it knows of comes first
+  const way = findWay(s, u);
+  if (way) {
+    u.goal = way[way.length - 1];
+    walkToGoal(s, u, ev);
+    return;
+  }
   if (u.goal >= 0 && seen[u.goal] && !neighbors(u.goal, s.w, s.h).some((j) => !seen[j])) u.goal = -1;
   if (u.goal < 0) {
     const edge = within(u.at, 9, s.w, s.h)
@@ -664,6 +673,9 @@ export function danger(s: GameState, owner: number): Uint8Array {
  * seen yet (the most still hidden around it, among the nearest), over land it can walk on, away from danger. Null when
  * there is no such place it can reach safely. */
 export function exploreWay(s: GameState, u: Unit, risky = danger(s, u.owner)): number[] | null {
+  // an old place it has seen, and that nobody has opened, is worth a detour
+  const find = findWay(s, u, risky);
+  if (find) return find;
   const seen = s.players[u.owner].seen, n = s.w * s.h;
   const cost = new Float64Array(n).fill(Infinity), from = new Int32Array(n).fill(-1);
   const open = [u.at];
@@ -713,6 +725,8 @@ export function explore(s: GameState, owner = 0, ev: TurnEvent[] = []): Walk[] {
       if (!way) { stop = 'done'; break; }
       if (!step(s, u, way[0], ev)) break;
       steps.push(u.at);
+      // it waits there for you to choose, and explores on next turn
+      if (ev.some((e) => e.kind === 'find' && e.who === u.id)) break;
       other = met(s, owner).find((p) => !known.includes(p));
       if (other !== undefined) { stop = 'met'; break; }
     }

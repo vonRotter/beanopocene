@@ -120,7 +120,7 @@ export function planetTurn(s: GameState): PlanetEvent[] {
     // a dry year near a busy city
     const busy = pick(s, s.cities.filter((c) => c.size >= 5));
     if (busy) {
-      const cands = within(busy.at, 2, s.w, s.h).filter((i) => !cityTile.has(i) && (s.tiles[i].t === 'meadow' || s.tiles[i].t === 'plains'));
+      const cands = within(busy.at, 2, s.w, s.h).filter((i) => !cityTile.has(i) && !s.tiles[i].place && (s.tiles[i].t === 'meadow' || s.tiles[i].t === 'plains'));
       const i = pick(s, cands);
       if (i !== undefined) {
         const t = s.tiles[i];
@@ -134,7 +134,7 @@ export function planetTurn(s: GameState): PlanetEvent[] {
     // the sea rises over a low tile by the coast
     const low = s.tiles
       .map((t, i) => ({ t, i }))
-      .filter(({ t, i }) => TERRAIN[t.t].land && t.t !== 'marsh' && t.t !== 'mountains' && !cityTile.has(i) && t.elev < 0.25 &&
+      .filter(({ t, i }) => TERRAIN[t.t].land && t.t !== 'marsh' && t.t !== 'mountains' && !cityTile.has(i) && !t.place && t.elev < 0.25 &&
         neighbors(i, s.w, s.h).some((j) => !TERRAIN[s.tiles[j].t].land))
       .sort((a, b) => a.t.elev - b.t.elev || a.i - b.i)
       .slice(0, 12);

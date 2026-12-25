@@ -4,7 +4,7 @@
 
 import { storeGet, storeSet } from '../couch';
 
-export type Sfx = 'click' | 'hop' | 'found' | 'built' | 'learned' | 'hit' | 'won' | 'lost' | 'wonder' | 'turn' | 'war' | 'peace' | 'sprout' | 'victory' | 'dry' | 'flood' | 'storm' | 'green' | 'worse' | 'better';
+export type Sfx = 'click' | 'hop' | 'found' | 'built' | 'learned' | 'hit' | 'won' | 'lost' | 'wonder' | 'turn' | 'war' | 'peace' | 'sprout' | 'victory' | 'dry' | 'flood' | 'storm' | 'green' | 'worse' | 'better' | 'place' | 'sight' | 'star' | 'giant';
 
 const KEY = 'beanopocene.sound';
 let ctx: AudioContext | null = null;
@@ -114,6 +114,11 @@ export function sfx(kind: Sfx): void {
     case 'green': [G, C6, E * 2, G * 2].forEach((f, k) => note(a, f, t + k * 0.08, 0.5, 0.12, 'sine')); break;
     case 'worse': [E / 2, D / 2, C / 2].forEach((f, k) => note(a, f, t + k * 0.24, 0.7, 0.24, 'triangle')); break;
     case 'better': [C / 2, E / 2, G / 2, C].forEach((f, k) => note(a, f, t + k * 0.16, 0.7, 0.2, 'triangle')); break;
+    // something old opens, a great place comes into view, a veteran's star, a giant turning over
+    case 'place': noise(a, t, 0.5, 0.35, 500); [E / 2, G / 2, D, A].forEach((f, k) => note(a, f, t + 0.15 + k * 0.14, 0.7, 0.16, 'sine')); break;
+    case 'sight': [C / 2, G / 2, C, E, G, C6].forEach((f, k) => note(a, f, t + k * 0.12, 1.3, 0.15, 'sine')); break;
+    case 'star': [G, C6, E * 2].forEach((f, k) => note(a, f, t + k * 0.07, 0.3, 0.2, 'triangle')); break;
+    case 'giant': noise(a, t, 0.9, 1, 160); note(a, 70, t, 0.8, 0.5, 'sine', 1.6); note(a, 110, t + 0.5, 0.6, 0.35, 'sine', 0.6); break;
     case 'victory': [C, E, G, C6, G, C6].forEach((f, k) => note(a, f, t + k * 0.13, k === 5 ? 1.2 : 0.3, 0.28, 'triangle')); break;
   }
 }

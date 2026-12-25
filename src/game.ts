@@ -27,7 +27,7 @@ import {
 import { center, neighbors, tileAt, tileDist, within } from './rules/hex';
 import type { AskCtx, AskId, BuildId, City, GameState, Level } from './rules/state';
 import { ageOf, AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
-import { TERRAIN } from './rules/terrain';
+import { PLACE, PLACE_HEALTH, TERRAIN, type PlaceId } from './rules/terrain';
 import { isBoat, UNITS, type Unit } from './rules/units';
 import { hasString, t, the, yieldText, type StringKey } from './strings';
 import { css, div, Hud } from './ui/hud';
@@ -36,6 +36,14 @@ import { setSound, sfx, soundOn } from './ui/sound';
 import { drawWorld } from './ui/worldmap';
 import { noteWin, readWins } from './record';
 import { FOLKS, folkOf, iceLeft, THAW_TURN, WAY_SEEDER, worldOf, WORLDS, WORN_HEALTH, type FolkId, type WorldId } from './rules/worlds';
+import {
+  FIND_IDEAS, CAMP_IDEAS, FIND_WORK, findAt, giantChance, HOARD, KIND_HEAL, nearestCity, needsCity, openFind, openProblem, seedSpots, SIGHT_IDEAS,
+  TOWER_SIGHT, unseenFinds, wakeGiant, type Choice, type Find,
+} from './rules/finds';
+import { attackOf, learnSkill, picksOf, SKILLS, STEADY, starsOf, has as hasSkill } from './rules/vets';
+import { oddsOf as odds } from './rules/combat';
+import { Finds } from './render/finds';
+import { PAGES, pagesRead, readPage } from './story';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
 const SAVE = 'beanopocene.save';
@@ -85,6 +93,10 @@ export class Game {
   private readonly puffs: Puff[] = [];
   /** Birds, whales, smog, and what happens to the land. */
   private readonly life = new Life();
+  /** Old places and great places on the board. */
+  private readonly finds = new Finds();
+  /** How far away the camera was before it went close to look at something, or 0. */
+  private distWas = 0;
   private readonly cityOwner = new Map<number, number>();
   /** Tiles you see right now (other peoples' units show only there). */
   private vis: Uint8Array = new Uint8Array(0);
@@ -132,7 +144,7 @@ export class Game {
     const sc = this.sun.shadow.camera;
     sc.left = -34; sc.right = 34; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0008;
-    this.scene.add(this.sun, this.sun.target, this.life.group);
+    this.scene.add(this.sun, this.sun.target, this.life.group, this.finds.group);
     this.hud = new Hud(host);
     this.sprout = div('sprout', this.hud.root);
     this.sprout.hidden = true;
@@ -242,6 +254,7 @@ export class Game {
     const items = [
       { label: t('pause.resume'), cls: 'primary', act: () => this.hud.closeMenu() },
       { label: t('pause.controls'), act: () => this.showControls(() => this.pause()) },
+      { label: t('pause.story', { n: pagesRead(), all: PAGES }), act: () => this.showStory(() => this.pause()) },
       { label: t(this.s.help >= 0 ? 'pause.helpOn' : 'pause.helpOff'), act: () => { this.toggleHelp(); this.pause(); } },
       { label: t(soundOn() ? 'pause.soundOn' : 'pause.soundOff'), act: () => { this.toggleSound(); this.pause(); } },
       { label: t(musicOn() ? 'pause.musicOn' : 'pause.musicOff'), act: () => { setMusic(!musicOn()); sfx('click'); this.pause(); } },
@@ -436,7 +449,9 @@ export class Game {
     const inCity = !!cityAt(s, u.at);
     const offs = inCity ? [[0, 0.64], [0.56, 0.34], [-0.56, 0.34], [0.6, -0.3], [-0.6, -0.3]] : [[0, 0.05], [0.26, 0.22], [-0.26, 0.22], [0.26, -0.18], [-0.26, -0.18]];
     const [dx, dz] = offs[Math.min(k, offs.length - 1)];
-    return p.add(new THREE.Vector3(dx, 0, dz));
+    // in front of an old place or a great one, not inside it
+    const front = !inCity && (s.tiles[u.at].place || s.finds?.some((f) => f.at === u.at)) ? 0.5 : 0;
+    return p.add(new THREE.Vector3(dx, 0, dz + front));
   }
 
   /** Makes pieces match the state (new units and cities, gone ones, sizes, positions). */
@@ -445,6 +460,7 @@ export class Game {
     this.vis = this.demo ? new Uint8Array(seen) : vision(s, 0);
     this.board!.setWear();
     this.life.show(s, this.board!);
+    this.finds.show(s, this.board!);
     for (const [id, v] of this.units) {
       if (!s.units.some((u) => u.id === id)) {
         this.scene.remove(v.group);
@@ -473,6 +489,7 @@ export class Game {
       }
       v.tile = u.at;
       v.setHp(u.hp);
+      v.setStars(starsOf(u), u.owner === 0 && picksOf(u) > 0);
       v.setRiding(u.aboard >= 0);
       v.group.visible = shown;
     }
@@ -635,6 +652,7 @@ export class Game {
     if (!f) return this.refresh();
     this.showFight(f);
     this.fightToast(f);
+    if (f.star !== undefined) this.starSoon(f.star);
     this.afterMoves();
     this.save();
     this.autoNext = 0.9;
@@ -920,6 +938,7 @@ export class Game {
         if (e.fight) {
           this.showFight(e.fight);
           this.fightToast(e.fight);
+          if (e.fight.star !== undefined) this.starSoon(e.fight.star);
         }
         return;
       case 'captured': {
@@ -1012,6 +1031,18 @@ export class Game {
         this.hud.toast(`${dot(e.owner)}🏛 ${text}`, 8);
         return;
       }
+      case 'find': {
+        const f = s.finds?.find((x) => x.at === e.at), u = this.unit(e.who!);
+        // (the bean hops there first)
+        if (f && u) this.soon(() => this.showFind(u, f));
+        return;
+      }
+      case 'findTaken':
+        if (e.at !== undefined && this.vis[e.at]) this.hud.toast(`${dot(e.owner)}${t('find.taken', { people: P(e.owner).people, place: t(`find.${e.find!}` as StringKey).replace(/^The/, 'the').replace(/^Beans/, 'the beans') })}`, 6);
+        return;
+      case 'sight':
+        this.soon(() => this.showSight(e.at!, e.other ?? 0));
+        return;
       case 'explored': {
         if (e.owner !== 0) return;
         const text = e.stop === 'met' && e.other !== undefined ? t('toast.exploreMet', { people: the(P(e.other).people) }) : t('toast.exploreDone');
@@ -1162,6 +1193,151 @@ export class Game {
       { label: k('yes'), cls: 'primary', act: () => answer(true) },
       { label: k('no'), act: () => answer(false) },
     ], more);
+  }
+
+  // ---------------------------------------------------------------- old places, great places, veterans
+
+  /** Shows a card in a moment, when the bean has hopped to where it goes (not if the game was left meanwhile). */
+  private soon(show: () => void): void {
+    const s = this.s;
+    setTimeout(() => { if (this.s === s && !this.demo) this.enqueue(show); }, 750);
+  }
+
+  /** The camera goes close to what a card is about; `leave` takes it back. */
+  private closeUp(at: number): void {
+    if (!this.distWas) this.distWas = this.distGoal;
+    this.distGoal = Math.min(this.distGoal, 8.5);
+    this.hud.clearToasts();
+    this.lookAt(at);
+  }
+  private leave(): void {
+    if (this.distWas) this.distGoal = this.distWas;
+    this.distWas = 0;
+    this.save();
+    this.menuDone();
+  }
+
+  private gives(id: PlaceId): string {
+    const g = PLACE[id];
+    return (['food', 'work', 'ideas'] as const).filter((k) => g[k]).map((k) => `+${g[k]} ${k}`).join(' and ');
+  }
+
+  /** What a use of an old place brings, in words. */
+  private gain(f: Find, pick: Choice): string {
+    const s = this.s!;
+    if (f.kind === 'tower' && pick === 'b' && !unseenFinds(s, 0, f.at).length) return t('find.tower.bNone');
+    if (needsCity(s, 0, f, pick)) return t('find.needsCity');
+    return t(`find.${f.kind}.${pick}Gain` as StringKey, {
+      ideas: f.kind === 'camp' ? CAMP_IDEAS : FIND_IDEAS, half: Math.round(FIND_IDEAS / 2), work: FIND_WORK, heal: KIND_HEAL, sight: TOWER_SIGHT,
+      city: nearestCity(s, 0, f.at)?.name ?? '', n: seedSpots(s, f.at).length,
+    });
+  }
+
+  /** An old place: what it is, a page of the old beans' story, and the two things you can do with it. */
+  private showFind(u: Unit, f: Find): void {
+    const s = this.s!;
+    if (f.by >= 0 || u.at !== f.at || !s.units.includes(u)) return this.menuDone();
+    this.closeUp(f.at);
+    sfx(f.kind === 'den' ? 'giant' : 'place');
+    if (f.kind === 'den') return this.showGiant(u, f);
+    const page = pagesRead();
+    const html = `<p class="what">${t(`find.${f.kind}.say` as StringKey)}</p>` +
+      (page < PAGES ? `<p class="page"><small>${t('find.page', { n: page + 1, all: PAGES })}</small>${t(`story.${page + 1}` as StringKey)}</p>` : '');
+    const use = (pick: Choice) => ({
+      label: `<b>${t(`find.${f.kind}.${pick}` as StringKey)}</b><span>${this.gain(f, pick)}</span>`,
+      cls: `use${needsCity(s, 0, f, pick) || (f.kind === 'tower' && pick === 'b' && !unseenFinds(s, 0, f.at).length) ? ' off' : ''}`,
+      act: () => {
+        if (needsCity(s, 0, f, pick)) return;
+        const gain = this.gain(f, pick), ev: TurnEvent[] = [];
+        const tiles = openFind(s, u, f, pick, ev);
+        if (f.by !== 0) return;
+        readPage();
+        if (tiles.length) this.rebuildBoard();
+        sfx(tiles.length ? 'green' : 'found');
+        this.hud.toast(`✨ ${t('find.got', { name: t(`find.${f.kind}` as StringKey), gain })}`, 6);
+        for (const e of ev) this.event(e);
+        this.afterMoves();
+        this.leave();
+      },
+    });
+    const later = () => { f.left = true; this.leave(); };
+    this.hud.menu({ cls: 'place', pick: true, title: t(`find.${f.kind}` as StringKey), html, items: [use('a'), use('b'), { label: t('find.later'), cls: 'small', act: later }], back: later });
+  }
+
+  private showGiant(u: Unit, f: Find): void {
+    const s = this.s!, no = openProblem(u, f), p = giantChance(u, f);
+    const html = `<p class="what">${t('find.den.say')}</p><p class="prize">${t('find.den.prize', HOARD)}</p>` +
+      `<p>${no ? t(`find.den.${no}` as StringKey) : t('find.den.odds', { unit: this.unitName(u), odds: t(`odds.${odds(p)}` as StringKey), pct: Math.round(p * 100) })}` +
+      `${(f.hp ?? 10) < 10 ? ` ${t('find.den.tired', { hp: f.hp! })}` : ''}</p>`;
+    const later = () => { f.left = true; this.leave(); };
+    const wake = () => {
+      const from = u.at, won = wakeGiant(s, u, f);
+      if (won === null) return;
+      sfx(won ? 'wonder' : 'lost');
+      this.puff(this.board!.top(from));
+      if (won) {
+        readPage();
+        this.hud.toast(`✨ <b>${t('find.won', HOARD)}</b>`, 8);
+        if (picksOf(u) > 0) this.starSoon(u.id);
+      } else this.hud.toast(t('find.lost', { unit: this.unitName(u), hp: f.hp! }), 7);
+      this.sync();
+      this.afterMoves();
+      this.leave();
+    };
+    const items = [{ label: t('find.den.later'), cls: no ? 'primary' : '', act: later }];
+    if (!no) items.unshift({ label: t('find.den.a'), cls: 'primary', act: wake });
+    this.hud.menu({ cls: 'place', pick: true, title: t('find.den'), html, items, back: later });
+  }
+
+  /** A great place comes into view for the first time. */
+  private showSight(at: number, first: number): void {
+    const s = this.s!, id = s.tiles[at].place;
+    if (!id) return this.menuDone();
+    this.closeUp(at);
+    sfx('sight');
+    const who = first === 0 ? t('place.first', { ideas: SIGHT_IDEAS }) : t('place.second', { people: s.players[first].people });
+    this.hud.menu({
+      cls: 'place', title: t(`place.${id}` as StringKey),
+      html: `<p class="what">${t(`place.${id}.say` as StringKey)}</p><p class="prize">${who}</p><p>${t('place.how', { gives: this.gives(id) })}</p>`,
+      items: [{ label: t('place.ok'), cls: 'primary', act: () => this.leave() }], back: () => this.leave(),
+    });
+  }
+
+  /** "Barley the Bold, Stick-bean", or just the kind of unit. */
+  private unitName(u: Unit): string {
+    const unit = t(`unit.${u.kind}` as StringKey);
+    if (!u.name) return unit;
+    return u.skills?.length ? t('unit.veteran', { name: u.name, skill: t(`skill.${u.skills[0]}` as StringKey), unit }) : t('unit.veteranNew', { name: u.name, unit });
+  }
+
+  private starSoon(id: number): void {
+    const u = this.unit(id);
+    if (u?.owner === 0) this.soon(() => this.showStar(u));
+  }
+
+  /** A fighter of yours earned a star: what is it good at? */
+  private showStar(u: Unit): void {
+    const s = this.s!;
+    if (!s.units.includes(u) || picksOf(u) <= 0) return this.menuDone();
+    this.closeUp(u.at);
+    sfx('star');
+    const name = u.name ?? '', second = (u.skills?.length ?? 0) > 0;
+    this.hud.menu({
+      cls: 'place star', pick: true, title: `⭐ ${t('star.title', { name })}`,
+      html: `<p>${t(second ? 'star.second' : 'star.first', { name, unit: t(`unit.${u.kind}` as StringKey) })}</p>`,
+      items: SKILLS.filter((k) => !hasSkill(u, k)).map((k) => ({
+        label: `<b>${t(`skill.${k}` as StringKey)}</b><span>${t(`skill.${k}.does` as StringKey)}</span>`, cls: 'use',
+        act: () => { learnSkill(u, k); sfx('star'); this.sync(); this.leave(); },
+      })),
+      back: () => this.leave(),
+    });
+  }
+
+  private showStory(back: () => void): void {
+    const n = pagesRead();
+    const html = (n ? Array.from({ length: n }, (_, k) => `<p class="page"><small>${k + 1}</small>${t(`story.${k + 1}` as StringKey)}</p>`).join('') : `<p>${t('story.none')}</p>`) +
+      (n && n < PAGES ? `<p class="early">${t('story.more')}</p>` : '');
+    this.hud.menu({ cls: 'story', title: t('story.title'), html, items: [{ label: t('story.close'), cls: 'primary', act: back }], back });
   }
 
   private gameOver(): void {
@@ -1576,6 +1752,9 @@ export class Game {
       const why = u.kind === 'seeder' ? foundProblem(s, u) : null;
       const acts: string[] = [];
       if (u.kind === 'seeder') acts.push(`<button data-act="found" class="primary" ${why ? 'disabled' : ''}>${t('act.found')}</button>`);
+      const old = findAt(s, u.at);
+      if (old) acts.push(`<button data-act="look" class="primary">${t('find.look')}</button>`);
+      if (picksOf(u) > 0) acts.push(`<button data-act="star" class="primary">⭐ ${t('star.pick', { name: u.name ?? '' })}</button>`);
       if (u.job) acts.push(`<button data-act="stopwork">${t('act.stopWork')}</button>`);
       if (u.goal >= 0) acts.push(`<button data-act="stop">${t('act.stop')}</button>`);
       const up = upgradeOf(s, u), upCity = cityAt(s, u.at);
@@ -1630,10 +1809,12 @@ export class Game {
       }
       if (u.kind === 'scout' && u.explore) status += ` · ${t('unit.explores')}`;
       p.innerHTML =
-        `<h2><b style="background:${css(me.color)}"></b>${t(`unit.${u.kind}` as StringKey)}</h2>` +
-        `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: UNITS[u.kind].attack, d: UNITS[u.kind].defense })}</span>` : ''}</p><p class="status">${status}</p>${note}` +
+        `<h2><b style="background:${css(me.color)}"></b>${u.name ? `${'⭐'.repeat(starsOf(u))} ` : ''}${this.unitName(u)}</h2>` +
+        `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: attackOf(u), d: UNITS[u.kind].defense * (hasSkill(u, 'steady') ? STEADY : 1) })}</span>` : ''}</p>${this.skillsHtml(u)}<p class="status">${status}</p>${note}` +
         (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') + riding + this.attackHtml(u) +
         `<div class="acts">${acts.join('')}</div>` + jobs;
+      p.querySelector('[data-act="look"]')?.addEventListener('click', () => { const f = findAt(s, u.at); if (f) this.enqueue(() => this.showFind(u, f)); });
+      p.querySelector('[data-act="star"]')?.addEventListener('click', () => this.enqueue(() => this.showStar(u)));
       p.querySelector('[data-act="found"]')?.addEventListener('click', () => this.found());
       p.querySelector('[data-act="fortify"]')?.addEventListener('click', () => this.fortify());
       p.querySelector('[data-act="wait"]')?.addEventListener('click', () => this.wait());
@@ -1692,6 +1873,13 @@ export class Game {
     }
   }
 
+  /** What a veteran is good at. */
+  private skillsHtml(u: Unit): string {
+    if (!u.wins) return '';
+    const l = (u.skills ?? []).map((k) => `<b>${t(`skill.${k}` as StringKey)}</b>: ${t(`skill.${k}.does` as StringKey)}`);
+    return `<p class="info skills">${[...l, u.wins === 1 ? t('unit.wins1') : t('unit.wins', { n: u.wins })].join(' · ')}</p>`;
+  }
+
   /** What a planned attack will be, in words. */
   private attackHtml(u: Unit): string {
     const s = this.s!, pd = this.pending;
@@ -1731,8 +1919,11 @@ export class Game {
       : '';
     const land0 = tile.ice ?? tile.was;
     const under = land0 ? `<p class="info under">${t(tile.ice ? 'tile.ice' : 'tile.was', { land: t(`terrain.${land0}` as StringKey).toLowerCase() })}</p>` : '';
+    const f = s.finds?.find((x) => x.at === i);
+    const old = f ? `<p class="info old">✨ ${t(f.by < 0 ? 'tile.find' : 'tile.findDone', { name: t(`find.${f.kind}` as StringKey) })}</p>` : '';
+    const great = tile.place ? `<p class="info old"><b>${t(`place.${tile.place}` as StringKey)}</b>: ${t('tile.place', { gives: this.gives(tile.place) })}${s.health < PLACE_HEALTH ? ` ${t('tile.placeSick', { h: Math.round(s.health) })}` : ''}</p>` : '';
     const enter = TERRAIN[tile.t].land && TERRAIN[tile.t].move === 0 ? ` · ${t('tile.noEnter')}` : '';
-    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${under}${who}${landLine}${foeLine}`;
+    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${great}${old}${under}${who}${landLine}${foeLine}`;
   }
 
   // ================================================================ camera and input
@@ -1890,6 +2081,7 @@ export class Game {
 
       b.update(dt, this.time);
       this.life.update(dt, this.time, s.players[0].seen);
+      this.finds.update(dt, this.time);
       this.skyH += ((this.demo ? 100 : s.health) - this.skyH) * Math.min(1, dt * 1.5);
       this.tintSky();
       this.listen(dt);
@@ -1975,6 +2167,7 @@ export class Game {
       },
       lookAt: (i: number) => this.lookAt(i, true),
       endTurn: () => this.doEndTurn(),
+      pick: (id: number) => { const u = this.unit(id); if (u) this.selectUnit(u, false); },
       peoples: () => this.showPeoples(),
       /** Rebuilds the board (tests time it). */
       rebuild: () => this.rebuildBoard(),
@@ -1987,6 +2180,9 @@ export class Game {
       /** Lets the look of the land and the life around it run on by some seconds (tests do not wait for it). */
       passTime: (sec: number) => { for (let k = 0; k < sec * 20; k++) { this.time += 0.05; this.board!.update(0.05, this.time); this.life.update(0.05, this.time, this.s!.players[0].seen); } },
       sights: () => this.life.sights(),
+      finds: () => this.finds.counts,
+      /** Strokes and triangles of one picture, with and without what there is to find. */
+      cost: () => [true, false].map((on) => { this.finds.group.visible = on; this.renderer.render(this.scene, this.camera); const r = this.renderer.info.render; this.finds.group.visible = true; return [r.calls, r.triangles]; }),
       /** Shows a turn event as if it just happened (tests use it for rare rival offers). */
       event: (e: TurnEvent) => this.event(e),
     };

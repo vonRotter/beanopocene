@@ -38,7 +38,7 @@ export function droneSpots(s: GameState, player: number, from: number, worked: S
   const out: number[] = [];
   for (let i = 0; i < s.tiles.length; i++) {
     const t = s.tiles[i];
-    if (land[i] !== player || cities.has(i) || worked.has(i) || t.imp) continue;
+    if (land[i] !== player || cities.has(i) || worked.has(i) || t.imp || t.place) continue;
     if (t.t === 'meadow' || t.t === 'plains') out.push(i);
   }
   return out.sort((a, b) => tileDist(a, from, s.w) - tileDist(b, from, s.w) || a - b);

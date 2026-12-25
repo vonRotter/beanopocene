@@ -17,6 +17,16 @@ const LID = () => geo('lid', () => new THREE.CylinderGeometry(0.09, 0.09, 0.025,
 const SACK = () => geo('sack', () => new THREE.SphereGeometry(0.09, 10, 8).scale(1, 1.15, 0.9));
 const LEAF = () => geo('leaf', () => new THREE.SphereGeometry(0.045, 8, 6).scale(1.6, 0.35, 0.9));
 const BRIM = () => geo('brim', () => new THREE.CylinderGeometry(0.17, 0.17, 0.018, 18));
+const STAR = () => geo('star', () => {
+  const s = new THREE.Shape();
+  for (let k = 0; k < 10; k++) {
+    const a = Math.PI / 2 + (k * Math.PI) / 5, r = k % 2 ? 0.05 : 0.115;
+    if (k) s.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    else s.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  s.closePath();
+  return new THREE.ExtrudeGeometry(s, { depth: 0.025, bevelEnabled: false });
+});
 const CROWN = () => geo('hatCrown', () => new THREE.CylinderGeometry(0.08, 0.1, 0.08, 14));
 
 /** Beans are drawn this much bigger than their model, so they read well next to the tiles. */
@@ -198,6 +208,26 @@ export class UnitView {
     }
   }
 
+  private readonly starRow = new THREE.Group();
+  private starN = 0;
+  /** A veteran's stars over its head (gold; one still to be spent blinks). */
+  setStars(n: number, spare: boolean): void {
+    if (n !== this.starN) {
+      this.starN = n;
+      this.starRow.clear();
+      for (let k = 0; k < n; k++) {
+        const m = mesh(STAR(), toon(0xffc93c, { emissive: 0x7a5200 }), (k - (n - 1) / 2) * 0.24, 0, 0);
+        m.castShadow = false;
+        this.starRow.add(m);
+      }
+      this.starRow.position.y = 0.84;
+      this.starRow.rotation.x = -0.7; // (turned up toward the camera)
+      if (!this.starRow.parent) this.group.add(this.starRow);
+    }
+    this.spare = spare;
+  }
+  private spare = false;
+
   /** Beans riding in a boat are drawn smaller, so they fit in it. */
   setRiding(on: boolean): void {
     this.group.scale.setScalar(on ? UNIT_SCALE * 0.6 : UNIT_SCALE);
@@ -252,6 +282,7 @@ export class UnitView {
       // turn back to face the camera, and bob (more when picked)
       this.body.rotation.y *= Math.max(0, 1 - dt * 6);
     }
+    if (this.starN) this.starRow.scale.setScalar(this.spare ? 1.15 + Math.sin(time * 6) * 0.25 : 1);
     const bob = selected ? Math.abs(Math.sin(time * 6 + this.phase)) * 0.07 : Math.sin(time * 2 + this.phase) * 0.012;
     this.body.position.y = this.lift + (h ? 0 : bob);
     const k = this.lift ? 0.75 : 1;

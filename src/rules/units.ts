@@ -76,4 +76,8 @@ export interface Unit {
   /** A Scout that explores by itself: at the end of your turn it walks toward land nobody of its people has seen, away
    * from danger (ai.ts explore). Off until you turn it on. */
   explore?: boolean;
+  /** Fights won, the name it got with its first star, and what it is good at (vets.ts). */
+  wins?: number;
+  name?: string;
+  skills?: import('./vets').Skill[];
 }

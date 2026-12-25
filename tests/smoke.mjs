@@ -44,6 +44,8 @@ try {
 
   step('new game');
   await page.evaluate(() => window.__bp.start(5));
+  // (old places and great places bring cards of their own: finds.mjs)
+  await page.evaluate(() => Object.assign(window.__bp.state(), { finds: [], sights: [] }));
   await page.waitForTimeout(1500);
   let s = await st();
   if (s.units.filter((u) => u.owner === 0).length !== 3) fail('three starting units expected');
@@ -226,6 +228,10 @@ try {
   if (left.length !== 1) fail(`one of the two should be gone: ${left}`);
   await page.waitForTimeout(900);
 
+  // a won fight brings a star, and a card to spend it
+  await page.waitForTimeout(900);
+  if (await page.isVisible('.menu.star')) await page.click('.menu.star button.use');
+  await page.waitForTimeout(200);
   step('the peoples card');
   await page.keyboard.press('p');
   await page.waitForSelector('.menu.peoples');

@@ -117,6 +117,49 @@ The Isles on Hard are the hardest of these: Lady Lima is left alone on her islan
 simulated player never sails to her. The Grove Keepers first had their extra food without losing work, and won 16 of 16
 on Normal at turn 114 instead of 143; the lost work and the ban on farms brought that to 15 of 16 at turn 130.
 
+## Old places and great places
+
+Exploring only took clouds away: there was nothing under them that a player could use at once, or want to get to
+before a rival. Now there is (`src/rules/finds.ts`).
+
+**Old places** were left by the beans who lived here before. About nine on a map, shared out so that every people has
+as many near it. The first bean to come opens one, and its people choose between two uses. A Scout that explores goes
+to one it can see first, stops there, and asks. The rivals open what their Scouts reach (Lady Lima reads, plants, and
+lets the beetles graze; Old Fava takes the stones and the food).
+
+| Place | One use | The other |
+|---|---|---|
+| Library | +25 ideas | +25 work in the nearest city |
+| Seed store | the nearest city grows by one | up to 4 new forests around it, +2 health |
+| Watchtower | see 5 steps around | see where the two nearest old places are |
+| Camp | a Seeder joins you | +30 ideas |
+| Beetle meadow | a Beetle rider joins you | +13 ideas, +2 health |
+
+**Giants.** Two giant snails sleep far from every start on a hoard (+35 ideas, +35 work, and a star). Only a fighter can
+wake one. The card shows the odds: a first Stick-bean wins less than one time in three, a Slinger or a rider about
+half. A loser runs home with 1 health, and the giant stays tired for a few turns (it gets 1 health back each turn), so
+two or three beans together do better than one. The rivals leave the giants alone.
+
+**Great places.** Three of five on each map, on ground that suits them, in different peoples' parts of the world: the
+Oldest Tree (+2 food, +2 ideas), the Warm Terraces (+4 food), the Humming Crystals (+4 ideas), the Singing Stones (+2
+work, +2 ideas), and the Wind Bridge (+4 work), for the city that works them. The first people to see one gets 15
+ideas. They give half, and lose their colour, while the planet is below 60. Nothing is built on them.
+
+**The old beans' story** has eight pages, one for each old place opened, always in order. The pages read stay with the
+profile, so the story goes on in the next game.
+
+**Measured** (the simulator, the player's side played by the computer as a builder, 24 seeds a line, the same seeds with
+and without all this): on Hard it wins 37 games of 120 with them and 46 without, on five kinds of game; on Normal 22 of
+24 and 18 of 24. Neither difference is larger than luck can make it. Each people opens two or three old places.
+
+## Veterans
+
+A fighter with five wins used to be the same as a new one. Now the first win gives it a name and a star, the third a
+second star, and for each star its people choose something it is good at (`src/rules/vets.ts`): bold (+25 % attack),
+steady (+25 % defence), quick (+1 move), or healer (+2 health each turn for itself and its friends beside it). It keeps
+them when it is upgraded. The odds shown count them. The rivals' beans earn stars too: Lady Lima's become steady, then
+healers; Old Fava's bold, then quick.
+
 ## Units
 
 Beans with tools and outfits. Units are defeated without injury: a beaten bean drops its tool and

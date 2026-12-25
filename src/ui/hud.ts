@@ -42,6 +42,11 @@ export class Hud {
     while (this.toasts.children.length > 4) this.toasts.firstElementChild!.remove();
   }
 
+  /** Takes the messages away (a card that shows something on the board needs the room). */
+  clearToasts(): void {
+    this.toasts.innerHTML = '';
+  }
+
   /** The menu's element, for binding a card's own buttons. */
   get menuRoot(): HTMLElement {
     return this.menuEl;
@@ -51,8 +56,10 @@ export class Hud {
     return !this.menuEl.hidden;
   }
 
-  /** A centred menu card. `back` runs on Esc (and is the card's way out). */
-  menu(o: { title: string; html?: string; items: MenuItem[]; back?: () => void; cls?: string }): void {
+  /** A centred menu card. `back` runs on Esc (and is the card's way out).
+   * `pick`: a choice that matters and a card that comes by itself: nothing is picked by a Space or Enter meant for the
+   * board; 1, 2, 3 (or Tab) choose. */
+  menu(o: { title: string; html?: string; items: MenuItem[]; back?: () => void; cls?: string; pick?: boolean }): void {
     this.menuEl.hidden = false;
     this.menuEl.className = `menu ${o.cls ?? ''}`;
     this.menuEl.innerHTML = `<div class="card"><h1>${o.title}</h1>${o.html ? `<div class="body">${o.html}</div>` : ''}<div class="items"></div></div>`;
@@ -65,7 +72,14 @@ export class Hud {
       items.append(b);
     }
     this.menuBack = o.back ?? null;
-    (items.querySelector('button') as HTMLButtonElement | null)?.focus();
+    if (!o.pick) return (items.querySelector('button') as HTMLButtonElement | null)?.focus();
+    const card = this.menuEl.querySelector('.card') as HTMLElement;
+    card.tabIndex = -1;
+    card.focus();
+    card.addEventListener('keydown', (e) => {
+      const b = items.children[Number(e.key) - 1] as HTMLButtonElement | undefined;
+      if (/^[1-9]$/.test(e.key) && b) b.click();
+    });
   }
 
   closeMenu(): void {
