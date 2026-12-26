@@ -23,7 +23,7 @@ export const folkOf = (s: GameState, owner: number): FolkId | null => (s.players
 /** The land's share of the map, and how fine the coastline is (bigger: more, smaller islands). */
 export const LAND: Record<WorldId, { share: number; grain: number }> = {
   garden: { share: 0.46, grain: 0.16 },
-  islands: { share: 0.4, grain: 0.3 },
+  islands: { share: 0.46, grain: 0.3 },
   ice: { share: 0.5, grain: 0.16 },
   worn: { share: 0.48, grain: 0.16 },
 };
