@@ -10,23 +10,23 @@ import { PLACE_HEALTH, type PlaceId } from '../rules/terrain';
 import type { Board } from './board';
 import { geo, mesh, ownToon, toon } from './look';
 
-const box = (w: number, h: number, d: number): THREE.BufferGeometry => geo(`fb${w}|${h}|${d}`, () => new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0));
-const cyl = (a: number, b: number, h: number, n = 8): THREE.BufferGeometry => geo(`fc${a}|${b}|${h}|${n}`, () => new THREE.CylinderGeometry(a, b, h, n).translate(0, h / 2, 0));
-const ball = (r: number, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry => geo(`fs${r}|${sx}|${sy}|${sz}`, () => new THREE.SphereGeometry(r, 14, 10).scale(sx, sy, sz));
-const cone = (r: number, h: number, n = 8): THREE.BufferGeometry => geo(`fk${r}|${h}|${n}`, () => new THREE.ConeGeometry(r, h, n).translate(0, h / 2, 0));
-const rock = (r: number): THREE.BufferGeometry => geo(`fr${r}`, () => new THREE.DodecahedronGeometry(r, 0));
+export const box = (w: number, h: number, d: number): THREE.BufferGeometry => geo(`fb${w}|${h}|${d}`, () => new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0));
+export const cyl = (a: number, b: number, h: number, n = 8): THREE.BufferGeometry => geo(`fc${a}|${b}|${h}|${n}`, () => new THREE.CylinderGeometry(a, b, h, n).translate(0, h / 2, 0));
+export const ball = (r: number, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry => geo(`fs${r}|${sx}|${sy}|${sz}`, () => new THREE.SphereGeometry(r, 14, 10).scale(sx, sy, sz));
+export const cone = (r: number, h: number, n = 8): THREE.BufferGeometry => geo(`fk${r}|${h}|${n}`, () => new THREE.ConeGeometry(r, h, n).translate(0, h / 2, 0));
+export const rock = (r: number): THREE.BufferGeometry => geo(`fr${r}`, () => new THREE.DodecahedronGeometry(r, 0));
 
 const STONE = 0xc9bfae, DARK = 0x9d9284, MOSS = 0x7fae4f, WOOD = 0x8a5a32, CLAY = 0xd98f5c;
 
 /** One thing on the board, and what moves in it. */
-interface Model {
+export interface Model {
   g: THREE.Group;
   move?: (time: number, dt: number) => void;
   /** Materials of its own that fade when the planet is sick. */
   life?: { m: THREE.MeshToonMaterial; well: THREE.Color }[];
 }
 
-const put = (g: THREE.Object3D, geom: THREE.BufferGeometry, color: number, x: number, y: number, z: number, ry = 0, rz = 0, rx = 0): THREE.Mesh => {
+export const put = (g: THREE.Object3D, geom: THREE.BufferGeometry, color: number, x: number, y: number, z: number, ry = 0, rz = 0, rx = 0): THREE.Mesh => {
   const m = mesh(geom, toon(color), x, y, z);
   m.rotation.set(rx, ry, rz);
   g.add(m);
@@ -347,7 +347,7 @@ function great(id: PlaceId): Model {
 /** They are drawn a little bigger than their model, and at the back of their tile (beans stand in front). */
 const SCALE = 1.25, BACK = new THREE.Vector3(0, 0, -0.12);
 const GREY = new THREE.Color(0x9a958c), C = new THREE.Color();
-const GLINT = (): THREE.BufferGeometry => geo('glint', () => new THREE.OctahedronGeometry(0.07, 0).scale(0.7, 1.25, 0.7));
+export const GLINT = (): THREE.BufferGeometry => geo('glint', () => new THREE.OctahedronGeometry(0.07, 0).scale(0.7, 1.25, 0.7));
 
 /** Everything there is to find on this map. */
 export class Finds {

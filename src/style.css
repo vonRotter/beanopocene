@@ -343,3 +343,12 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .panel .skills { color: #8a6a10; }
 @media (max-width: 760px) { .menu.place { place-items: end center; padding-right: 0; } }
 .menu .card:focus { outline: none; }
+
+/* the sea of the Isles: what a route carries, and the card for your first boat */
+.acts.cargo { margin-top: 4px; gap: 6px; }
+.acts.cargo button { font-size: 14px; padding: 5px 10px; }
+.acts.cargo button.on { background: #dff1ff; border-color: #4f93b8; font-weight: 600; }
+.menu .items button.use span i { color: #8a7a4a; }
+.menu.sea-first .card { max-width: 560px; }
+.menu.sea-first ul { margin: 10px 0; padding-left: 22px; text-align: left; }
+.menu.sea-first li { margin: 8px 0; }

@@ -15,3 +15,8 @@ export const pagesRead = (): number => {
 export function readPage(): void {
   if (pagesRead() < PAGES) storeSet(KEY, String(pagesRead() + 1));
 }
+
+const SEA = 'beanopocene.sea';
+/** The card about boats and the sea of the Isles is shown once, with your first boat there. */
+export const seaTold = (): boolean => storeGet(SEA) === '1';
+export const tellSea = (): void => { storeSet(SEA, '1'); };

@@ -28,7 +28,7 @@ import {
 import { center, neighbors, tileAt, tileDist, within } from './rules/hex';
 import type { AskCtx, AskId, BuildId, City, GameState, Level } from './rules/state';
 import { ageOf, AGES, available, TECH_IDS, TECHS, type Job, type TechId } from './rules/techs';
-import { PLACE, PLACE_HEALTH, TERRAIN, type PlaceId } from './rules/terrain';
+import { BONUS, PLACE, PLACE_HEALTH, TERRAIN, type PlaceId } from './rules/terrain';
 import { isBoat, UNITS, type Unit } from './rules/units';
 import { hasString, t, the, yieldText, type StringKey } from './strings';
 import { css, div, Hud } from './ui/hud';
@@ -44,7 +44,12 @@ import {
 import { attackOf, learnSkill, picksOf, SKILLS, STEADY, starsOf, has as hasSkill } from './rules/vets';
 import { oddsOf as odds } from './rules/combat';
 import { Finds } from './render/finds';
-import { PAGES, pagesRead, readPage } from './story';
+import { PAGES, pagesRead, readPage, seaTold, tellSea } from './story';
+import {
+  CARGOES, harbourFor, NETS_GROW, NETS_HARM, openRoute, RAFT_IDEAS, REEF_HEAL, ROUTE_FAR, ROUTE_NEAR, routeHome, routeStopped, routeWith, seaAt, seaHome, seaMark,
+  seaProblem, seaWorld, SHOAL_FISH, shoalSpots, useSea, WRECK_WORK, type Cargo, type SeaPlace, type SeaUse,
+} from './rules/sea';
+import { Sea } from './render/sea';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
 const SAVE = 'beanopocene.save';
@@ -96,6 +101,7 @@ export class Game {
   private readonly life = new Life();
   /** Old places and great places on the board. */
   private readonly finds = new Finds();
+  private readonly seaView = new Sea();
   /** How far away the camera was before it went close to look at something, or 0. */
   private distWas = 0;
   private readonly cityOwner = new Map<number, number>();
@@ -145,7 +151,7 @@ export class Game {
     const sc = this.sun.shadow.camera;
     sc.left = -34; sc.right = 34; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0008;
-    this.scene.add(this.sun, this.sun.target, this.life.group, this.finds.group);
+    this.scene.add(this.sun, this.sun.target, this.life.group, this.finds.group, this.seaView.group);
     this.hud = new Hud(host);
     this.sprout = div('sprout', this.hud.root);
     this.sprout.hidden = true;
@@ -454,7 +460,8 @@ export class Game {
     const offs = inCity ? [[0, 0.62], [0.42, 0.45], [-0.42, 0.45], [0.66, 0.2], [-0.66, 0.2]] : [[0, 0.05], [0.26, 0.22], [-0.26, 0.22], [0.26, -0.18], [-0.26, -0.18]];
     const [dx, dz] = offs[Math.min(k, offs.length - 1)];
     // in front of an old place or a great one, not inside it
-    const front = !inCity && (s.tiles[u.at].place || s.finds?.some((f) => f.at === u.at)) ? 0.5 : 0;
+    const front = !inCity && (s.tiles[u.at].place || s.finds?.some((f) => f.at === u.at)) ? 0.5
+      : isBoat(u) && seaMark(s, u.at) ? 0.5 : 0;
     return p.add(new THREE.Vector3(dx, 0, dz + front));
   }
 
@@ -465,6 +472,7 @@ export class Game {
     this.board!.setWear();
     this.life.show(s, this.board!);
     this.finds.show(s, this.board!);
+    this.seaView.show(s, this.board!);
     for (const [id, v] of this.units) {
       if (!s.units.some((u) => u.id === id)) {
         this.scene.remove(v.group);
@@ -709,7 +717,7 @@ export class Game {
     const p = this.s!.players[owner];
     this.hud.menu({
       title: t('war.title', { people: the(p.people) }),
-      html: `<p>${t('war.body', { leader: p.leader })}</p>`,
+      html: `<p>${t('war.body', { leader: p.leader })}${routeWith(this.s!, 0, owner) ? ` ${t('war.route')}` : ''}</p>`,
       items: [
         { label: t('war.no'), cls: 'primary', act: () => { this.hud.closeMenu(); this.refresh(); } },
         { label: t('war.yes'), act: () => { this.hud.closeMenu(); declareWar(this.s!, owner, true); this.save(); this.sync(); then(); } },
@@ -755,12 +763,13 @@ export class Game {
       if (this.known.has(id)) continue;
       this.known.add(id);
       const p = s.players[id];
-      const cap = s.cities.find((c) => c.owner === id && c.capital)?.at ?? -1;
       // on the Isles a canoe of theirs came by (nobody of yours is near them)
-      const boat = worldOf(s) === 'islands' && cap >= 0 && !s.units.some((u) => u.owner === 0 && tileDist(u.at, cap, s.w) <= 5);
+      const theirs = [...s.cities, ...s.units].filter((o) => o.owner === id).map((o) => o.at);
+      const boat = worldOf(s) === 'islands' && !s.units.some((u) => u.owner === 0 && theirs.some((i) => tileDist(u.at, i, s.w) <= 4));
       this.hud.toast(`<b style="color:${css(p.color)}">●</b> ${t(boat ? 'toast.metByBoat' : 'toast.met', { people: the(p.people), leader: p.leader })}`, 6);
     }
     this.sync();
+    this.tellSea();
   }
 
   private found(): void {
@@ -1046,14 +1055,37 @@ export class Game {
         return;
       }
       case 'findTaken':
-        if (e.at !== undefined && this.vis[e.at]) this.hud.toast(`${dot(e.owner)}${t('find.taken', { people: P(e.owner).people, place: t(`find.${e.find!}` as StringKey).replace(/^The/, 'the').replace(/^Beans/, 'the beans') })}`, 6);
+        if (e.at !== undefined && this.vis[e.at]) this.hud.toast(`${dot(e.owner)}${t('find.taken', { people: P(e.owner).people, place: this.inside(t(`find.${e.find!}` as StringKey)) })}`, 6);
         return;
+      case 'sea': {
+        const p = s.sea?.find((x) => x.at === e.at), u = this.unit(e.who!);
+        if (p && u) this.soon(() => this.showSeaPlace(u, p));
+        return;
+      }
+      case 'seaTaken':
+        if (e.at !== undefined && this.vis[e.at]) this.hud.toast(`${dot(e.owner)}${t('find.taken', { people: P(e.owner).people, place: this.inside(t(`sea.${e.sea!}` as StringKey)) })}`, 6);
+        return;
+      case 'route': {
+        // (your own you opened yourself)
+        const c = s.cities.find((x) => x.id === e.city), r = e.owner ? routeWith(s, 0, e.owner) : undefined;
+        if (!c || c.owner !== 0 || !r) return;
+        sfx('found');
+        this.hud.toast(`${dot(e.owner)}⛵ <b>${t('toast.routeTheirs', { people: the(P(e.owner).people), city: c.name, n: ROUTE_FAR, what: r.cargo })}</b>`, 8);
+        return;
+      }
+      case 'routeLost': {
+        if (e.owner !== 0 && e.other !== 0) return;
+        const r = e.owner === 0 ? e.other! : e.owner!;
+        this.hud.toast(`⛵ ${r === 0 ? t('toast.routeLostMine') : t('toast.routeLost', { people: the(P(r).people) })}`, 7);
+        return;
+      }
       case 'sight':
         this.soon(() => this.showSight(e.at!, e.other ?? 0));
         return;
       case 'explored': {
         if (e.owner !== 0) return;
-        const text = e.stop === 'met' && e.other !== undefined ? t('toast.exploreMet', { people: the(P(e.other).people) }) : t('toast.exploreDone');
+        const boat = !!e.unit && !!UNITS[e.unit].sea;
+        const text = e.stop === 'met' && e.other !== undefined ? t(boat ? 'toast.exploreBoatMet' : 'toast.exploreMet', { people: the(P(e.other).people) }) : t(boat ? 'toast.exploreBoatDone' : 'toast.exploreDone');
         this.hud.toast(`🧭 <b>${text}</b>`, 8);
         return;
       }
@@ -1272,6 +1304,106 @@ export class Game {
     this.hud.menu({ cls: 'place', pick: true, title: t(`find.${f.kind}` as StringKey), html, items: [use('a'), use('b'), { label: t('find.later'), cls: 'small', act: later }], back: later });
   }
 
+  /** "The old library" inside a sentence. */
+  private inside(name: string): string {
+    return name.replace(/^The/, 'the').replace(/^Beans/, 'the beans');
+  }
+
+  // ---------------------------------------------------------------- the sea of the Isles
+
+  /** What a use of a sea place brings, in words. */
+  private seaGain(u: Unit, p: SeaPlace, use: SeaUse): string {
+    const s = this.s!, no = seaProblem(s, u, p, use);
+    if (no === 'needsCity') return t('find.needsCity');
+    if (no === 'full') return t('sea.full');
+    const spots = p.kind === 'shoal' ? shoalSpots(s, p.at) : [p.at];
+    const near = spots.filter((i) => s.cities.some((c) => c.owner === 0 && tileDist(c.at, i, s.w) <= 2)).length;
+    return t(`sea.${p.kind}.${use}Gain` as StringKey, {
+      work: WRECK_WORK, city: seaHome(s, 0, p.at)?.name ?? '', food: BONUS.fish.food, heal: REEF_HEAL, harm: NETS_HARM, ideas: RAFT_IDEAS,
+      n: use === 'a' ? NETS_GROW : Math.min(SHOAL_FISH, spots.length),
+    }) + (use === 'b' && p.kind !== 'raft' ? ` <i>${near ? (p.kind === 'shoal' ? t('sea.near', { n: near }) : '') : t('sea.nearNone')}</i>` : '');
+  }
+
+  /** A place at sea: what it is, and the two things you can do with it. */
+  private showSeaPlace(u: Unit, p: SeaPlace): void {
+    const s = this.s!;
+    if (p.by >= 0 || u.at !== p.at || !s.units.includes(u)) return this.menuDone();
+    this.closeUp(p.at);
+    sfx('place');
+    const page = pagesRead(), old = p.kind === 'wreck' && page < PAGES;
+    const html = `<p class="what">${t(`sea.${p.kind}.say` as StringKey)}</p>` +
+      (old ? `<p class="page"><small>${t('find.page', { n: page + 1, all: PAGES })}</small>${t(`story.${page + 1}` as StringKey)}</p>` : '');
+    const use = (k: SeaUse) => ({
+      label: `<b>${t(`sea.${p.kind}.${k}` as StringKey)}</b><span>${this.seaGain(u, p, k)}</span>`,
+      cls: `use${seaProblem(s, u, p, k) ? ' off' : ''}`,
+      act: () => {
+        if (seaProblem(s, u, p, k)) return;
+        const gain = this.seaGain(u, p, k).replace(/ <i>.*/, '');
+        const tiles = useSea(s, u, p, k);
+        if (old) readPage();
+        if (tiles.length) this.rebuildBoard();
+        sfx(k === 'b' && p.kind !== 'raft' ? 'green' : 'found');
+        this.hud.toast(`✨ ${t('find.got', { name: t(`sea.${p.kind}` as StringKey), gain })}`, 6);
+        this.afterMoves();
+        this.leave();
+      },
+    });
+    const later = () => { p.left = true; this.leave(); };
+    this.hud.menu({ cls: 'place', pick: true, title: t(`sea.${p.kind}` as StringKey), html, items: [use('a'), use('b'), { label: t('find.later'), cls: 'small', act: later }], back: later });
+  }
+
+  /** A sea route to the harbour this boat lies at: what would it carry? */
+  private showRoute(u: Unit, c: City): void {
+    const s = this.s!, home = routeHome(s, 0, c);
+    if (!home || harbourFor(s, u) !== c || passengers(s, u).length) return this.menuDone();
+    this.closeUp(c.at);
+    const html = `<p class="what">${t('route.say', { boat: t(`unit.${u.kind}` as StringKey), home: home.city.name, city: c.name })}</p>` +
+      `<p>${c.owner ? t('route.sayTheirs', { people: the(s.players[c.owner].people) }) : t('route.sayMine')}</p><p><b>${t('route.what')}</b> ${t('route.change', { home: home.city.name })}</p>`;
+    const back = () => this.leave();
+    this.hud.menu({
+      cls: 'place', pick: true, title: t('route.title', { city: c.name }), html, back,
+      items: [...CARGOES.map((what) => ({
+        label: `<b>${t(`route.${what}` as StringKey)}</b><span>${t('route.gain', { home: home.city.name, city: c.name, near: ROUTE_NEAR, far: ROUTE_FAR, what })}</span>`, cls: 'use',
+        act: () => {
+          if (!openRoute(s, u, c, what)) return;
+          sfx('found');
+          this.hud.toast(`⛵ <b>${t('toast.route', { a: home.city.name, b: c.name })}</b>`, 6);
+          this.sel = null;
+          this.sync();
+          this.afterMoves();
+          this.leave();
+          this.refresh();
+        },
+      })), { label: t('route.later'), cls: 'small', act: back }],
+    });
+  }
+
+  /** Your first boat on the Isles: what boats are for (once for each profile). */
+  private tellSea(): void {
+    const s = this.s!;
+    if (this.demo || seaTold() || !seaWorld(s) || !s.units.some((u) => u.owner === 0 && isBoat(u))) return;
+    tellSea();
+    this.enqueue(() => this.hud.menu({
+      cls: 'sea-first', title: `⛵ ${t('sea.first')}`, html: t('sea.firstBody'),
+      items: [{ label: t('sea.firstOk'), cls: 'primary', act: () => this.menuDone() }], back: () => this.menuDone(),
+    }));
+  }
+
+  /** The sea routes of a city, in its panel; the city that opened one can change what it carries. */
+  private routesHtml(c: City): string {
+    const s = this.s!;
+    return (s.routes ?? []).filter((r) => r.a === c.id || r.b === c.id).map((r) => {
+      const other = s.cities.find((x) => x.id === (r.a === c.id ? r.b : r.a)), stop = routeStopped(s, r);
+      if (!other) return '';
+      const line = stop >= 0
+        ? `<p class="why">⛵ ${t('route.stopped', { city: other.name, people: the(s.players[stop].people) })}</p>`
+        : `<p class="info">⛵ ${t('route.city', { city: other.name, n: r.a === c.id ? ROUTE_NEAR : ROUTE_FAR, what: r.cargo })}</p>`;
+      const pick = r.a === c.id && r.owner === 0
+        ? `<div class="acts cargo" title="${t('route.carry')}">${CARGOES.map((k) => `<button data-cargo="${k}" data-route="${r.id}" class="${k === r.cargo ? 'on' : ''}">${t(`route.${k}` as StringKey)}</button>`).join('')}</div>` : '';
+      return line + pick;
+    }).join('');
+  }
+
   private showGiant(u: Unit, f: Find): void {
     const s = this.s!, no = openProblem(u, f), p = giantChance(u, f);
     const html = `<p class="what">${t('find.den.say')}</p><p class="prize">${t('find.den.prize', HOARD)}</p>` +
@@ -1433,12 +1565,17 @@ export class Game {
     this.nextUnit();
   }
 
+  /** Scouts explore by themselves, and so do boats with nobody in them. */
+  private canExplore(u: Unit): boolean {
+    return u.kind === 'scout' || (isBoat(u) && !passengers(this.s!, u).length);
+  }
+
   /** A Gardener keeps working by itself, or a Scout explores by itself, or it waits for orders (K). */
   private toggleKeep(): void {
     const u = this.sel?.kind === 'unit' ? this.unit(this.sel.id) : undefined;
-    if (!u || (u.kind !== 'gardener' && u.kind !== 'scout')) return;
+    if (!u || (u.kind !== 'gardener' && !this.canExplore(u))) return;
     sfx('click');
-    if (u.kind === 'scout') {
+    if (u.kind !== 'gardener') {
       u.explore = !u.explore;
       // exploring is a fresh order: it drops a walk you gave it and wakes up
       if (u.explore) {
@@ -1446,7 +1583,7 @@ export class Game {
         u.fortified = false;
         u.skip = false;
       }
-      this.hud.toast(t(u.explore ? 'toast.exploreOn' : 'toast.exploreOff'), 3);
+      this.hud.toast(t(isBoat(u) ? (u.explore ? 'toast.exploreBoatOn' : 'toast.exploreBoatOff') : u.explore ? 'toast.exploreOn' : 'toast.exploreOff'), 3);
     } else {
       u.keep = !u.keep;
       this.hud.toast(t(u.keep ? 'toast.keepOn' : 'toast.keepOff'), 3);
@@ -1762,6 +1899,9 @@ export class Game {
       if (u.kind === 'seeder') acts.push(`<button data-act="found" class="primary" ${why ? 'disabled' : ''}>${t('act.found')}</button>`);
       const old = findAt(s, u.at);
       if (old) acts.push(`<button data-act="look" class="primary">${t('find.look')}</button>`);
+      const place = isBoat(u) ? seaAt(s, u.at) : undefined, port = harbourFor(s, u), full = passengers(s, u).length > 0;
+      if (place) acts.push(`<button data-act="sealook" class="primary">${t('find.look')}</button>`);
+      if (port && !full) acts.push(`<button data-act="route" class="primary">${t('route.open', { city: port.name })}</button>`);
       if (picksOf(u) > 0) acts.push(`<button data-act="star" class="primary">⭐ ${t('star.pick', { name: u.name ?? '' })}</button>`);
       if (u.job) acts.push(`<button data-act="stopwork">${t('act.stopWork')}</button>`);
       if (u.goal >= 0) acts.push(`<button data-act="stop">${t('act.stop')}</button>`);
@@ -1779,8 +1919,9 @@ export class Game {
       if (u.kind === 'gardener') {
         acts.push(`<button data-act="keep" class="keep${u.keep ? ' on' : ''}" title="${t(u.keep ? 'keepInfo.on' : 'keepInfo.off')}">${t(u.keep ? 'act.keepOn' : 'act.keepOff')}</button>`);
       }
-      if (u.kind === 'scout') {
-        acts.push(`<button data-act="keep" class="keep explore${u.explore ? ' on' : ''}" title="${t(u.explore ? 'exploreInfo.on' : 'exploreInfo.off')}">${t(u.explore ? 'act.exploreOn' : 'act.exploreOff')}</button>`);
+      if (this.canExplore(u)) {
+        const tip = t(isBoat(u) ? (u.explore ? 'exploreInfo.boatOn' : 'exploreInfo.boatOff') : u.explore ? 'exploreInfo.on' : 'exploreInfo.off');
+        acts.push(`<button data-act="keep" class="keep explore${u.explore ? ' on' : ''}" title="${tip}">${t(u.explore ? 'act.exploreOn' : 'act.exploreOff')}</button>`);
       }
       let jobs = '';
       if (u.kind === 'gardener' && !u.job) {
@@ -1809,19 +1950,21 @@ export class Game {
         const path = findPath(s, u, u.goal);
         if (path) status += ` · ${t('unit.going', { turns: pathTurns(s, u, path).at(-1)! })}`;
       }
-      let note = '';
+      let note = port && full ? `<p class="note">${t('route.full', { city: port.name })}</p>` : '';
       if (u.kind === 'gardener' && u.keep) {
         status += ` · ${t('unit.keeps')}`;
         // nothing useful nearby: it waits, and says so (send it somewhere with work, or give it a job)
         if (!u.job && u.goal < 0 && !u.fortified && !gardenerJob(s, u)) note = `<p class="note">${t('unit.keepsIdle')}</p>`;
       }
-      if (u.kind === 'scout' && u.explore) status += ` · ${t('unit.explores')}`;
+      if (this.canExplore(u) && u.explore) status += ` · ${t('unit.explores')}`;
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${u.name ? `${'⭐'.repeat(starsOf(u))} ` : ''}${this.unitName(u)}</h2>` +
         `<p class="info">${t(`unitInfo.${u.kind}` as StringKey)}${isFighter(u) ? ` <span class="stats">${t('unit.stats', { a: attackOf(u), d: UNITS[u.kind].defense * (hasSkill(u, 'steady') ? STEADY : 1) })}</span>` : ''}</p>${this.skillsHtml(u)}<p class="status">${status}</p>${note}` +
         (why ? `<p class="why">${t(`why.${why}` as StringKey)}</p>` : '') + riding + this.attackHtml(u) +
         `<div class="acts">${acts.join('')}</div>` + jobs;
       p.querySelector('[data-act="look"]')?.addEventListener('click', () => { const f = findAt(s, u.at); if (f) this.enqueue(() => this.showFind(u, f)); });
+      p.querySelector('[data-act="sealook"]')?.addEventListener('click', () => this.enqueue(() => this.showSeaPlace(u, place!)));
+      p.querySelector('[data-act="route"]')?.addEventListener('click', () => this.enqueue(() => this.showRoute(u, port!)));
       p.querySelector('[data-act="star"]')?.addEventListener('click', () => this.enqueue(() => this.showStar(u)));
       p.querySelector('[data-act="found"]')?.addEventListener('click', () => this.found());
       p.querySelector('[data-act="fortify"]')?.addEventListener('click', () => this.fortify());
@@ -1860,7 +2003,7 @@ export class Game {
         `<h2><b style="background:${css(me.color)}"></b>${c.name}${c.capital ? ` <small>${t('city.capital')}</small>` : ''}</h2>` +
         `<p class="status">${t('city.size', { size: c.size })} · ${growText}</p>` +
         `<div class="bar food"><i style="width:${Math.min(100, (c.food / need) * 100)}%"></i><span>${t('city.food', { food: c.food, need })}</span></div>` +
-        `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` + has + this.cityPlanetHtml(c) +
+        `<p class="info">${t('city.yield', { yield: yieldText(work.total) })}</p>` + this.routesHtml(c) + has + this.cityPlanetHtml(c) +
         (c.retired ? `<p class="info retired">🏭 ${t('city.retired')}</p>` : '') +
         (gardenWaiting(s) === c ? `<p class="info garden-wait">${t('garden.city', { h: Math.round(s.health) })}</p>` : '') +
         (c.blds.includes('factory') ? `<div class="acts"><button data-act="retire" class="retire">🏭 ${t('act.retire')}</button></div>` : '') +
@@ -1872,6 +2015,15 @@ export class Game {
         `<p class="sub small">${t('city.units')}</p><div class="builds">${units}</div>` +
         (blds ? `<p class="sub small">${t('city.buildings')}</p><div class="builds">${blds}</div>` : '') +
         (wonders ? `<p class="sub small">${t('city.wonders')}</p><div class="builds">${wonders}</div>` : '');
+      p.querySelectorAll<HTMLButtonElement>('[data-cargo]').forEach((el) => el.addEventListener('click', () => {
+        const r = s.routes?.find((x) => x.id === Number(el.dataset.route));
+        if (!r) return;
+        r.cargo = el.dataset.cargo as Cargo;
+        sfx('click');
+        this.save();
+        this.sync();
+        this.refresh();
+      }));
       p.querySelectorAll<HTMLButtonElement>('[data-build]').forEach((el) => el.addEventListener('click', () => this.setBuild(c, el.dataset.build as BuildId)));
       p.querySelector('[data-act="retire"]')?.addEventListener('click', () => this.askRetire(c));
     } else {
@@ -1929,9 +2081,13 @@ export class Game {
     const under = land0 ? `<p class="info under">${t(tile.ice ? 'tile.ice' : 'tile.was', { land: t(`terrain.${land0}` as StringKey).toLowerCase() })}</p>` : '';
     const f = s.finds?.find((x) => x.at === i);
     const old = f ? `<p class="info old">✨ ${t(f.by < 0 ? 'tile.find' : 'tile.findDone', { name: t(`find.${f.kind}` as StringKey) })}</p>` : '';
+    const sp = seaMark(s, i);
+    const sea = sp ? `<p class="info old">✨ ${sp.by < 0 ? t('sea.nobody', { name: t(`sea.${sp.kind}` as StringKey) }) : t('sea.reef', { food: BONUS.fish.food })}</p>` : '';
+    const names = (s.routes ?? []).filter((r) => r.way.includes(i)).map((r) => [r.a, r.b].map((id) => s.cities.find((c) => c.id === id)?.name ?? '?'));
+    const lanes = names.map(([a, b]) => `<p class="info">⛵ ${t('route.tile', { a, b })}</p>`).join('');
     const great = tile.place ? `<p class="info old"><b>${t(`place.${tile.place}` as StringKey)}</b>: ${t('tile.place', { gives: this.gives(tile.place) })}${s.health < PLACE_HEALTH ? ` ${t('tile.placeSick', { h: Math.round(s.health) })}` : ''}</p>` : '';
     const enter = TERRAIN[tile.t].land && TERRAIN[tile.t].move === 0 ? ` · ${t('tile.noEnter')}` : '';
-    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${great}${old}${under}${who}${landLine}${foeLine}`;
+    return `${big ? `<h2>${name}</h2>` : `<b>${name}</b>`}<p class="info">${t('tile.yield', { yield: yieldText(y) })}${enter}</p>${great}${old}${sea}${lanes}${under}${who}${landLine}${foeLine}`;
   }
 
   // ================================================================ camera and input
@@ -2090,6 +2246,7 @@ export class Game {
       b.update(dt, this.time);
       this.life.update(dt, this.time, s.players[0].seen);
       this.finds.update(dt, this.time);
+      this.seaView.update(dt, this.time);
       this.skyH += ((this.demo ? 100 : s.health) - this.skyH) * Math.min(1, dt * 1.5);
       this.tintSky();
       this.listen(dt);
@@ -2189,6 +2346,7 @@ export class Game {
       passTime: (sec: number) => { for (let k = 0; k < sec * 20; k++) { this.time += 0.05; this.board!.update(0.05, this.time); this.life.update(0.05, this.time, this.s!.players[0].seen); } },
       sights: () => this.life.sights(),
       finds: () => this.finds.counts,
+      sea: () => this.seaView.counts,
       /** Strokes and triangles of one picture, with and without what there is to find. */
       cost: () => [true, false].map((on) => { this.finds.group.visible = on; this.renderer.render(this.scene, this.camera); const r = this.renderer.info.render; this.finds.group.visible = true; return [r.calls, r.triangles]; }),
       /** Shows a turn event as if it just happened (tests use it for rare rival offers). */
