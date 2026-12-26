@@ -35,6 +35,11 @@ What works now:
   **giants** sleep on a hoard: a fighter can try to push one over, and the card shows the odds. Three **great places**
   of nature give much to the city that works them, and half when the planet is below 60. Each old place you open has
   one of eight pages of the old beans' story; the pages stay with the profile and can be read in the pause menu.
+- The sea of the Scattered Isles. **Places at sea** (a sunken boat, a silver shoal, beans adrift on a raft) wait for the
+  first boat to come, whose people choose between two uses: something now, or something for good. **Sea routes:** an
+  empty boat at a harbour on another island can stay and trade between there and your nearest harbour from then on (+4
+  food, work, or ideas each turn for you, +2 for them), until there is a war. The rivals do both, too. A card explains
+  it once, with your first boat. An empty boat can explore by itself (K).
 - Veterans: a fighter gets a name and a star with its first win, a second star with its third, and for each star you
   choose what it is good at (bold, steady, quick, or healer). It keeps them when it is upgraded.
 - Your people start with a seeder, a scout, and a stick-bean. Move them (a path is shown first; click again to
@@ -147,6 +152,7 @@ URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sp
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/planet.mjs   # the land's look, life, and the music
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs   # choosing a world and a people, and the ice
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/finds.mjs   # old places, giants, great places, veterans
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sea.mjs   # places at sea, sea routes, the first boat
 ```
 
 Pushing to `main` builds and publishes the game to GitHub Pages (`.github/workflows/pages.yml`), at

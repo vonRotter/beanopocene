@@ -89,7 +89,7 @@ game as it was, turn for turn, and an older save is one of those. The rivals kee
 | World | What is different | What it asks of you |
 |---|---|---|
 | The Garden | nothing | the basics |
-| The Scattered Isles | an island for each people (at least 48 tiles) and three small free ones; the peoples meet when a rival that knows Reed Boats comes by canoe (from turn 53) | boats early, or no land for a fourth or fifth city |
+| The Scattered Isles | an island for each people (at least 48 tiles) and three small free ones, with as much land in all as the Garden; places at sea and sea routes ([The sea of the Isles](#the-sea-of-the-isles)); the peoples meet when your boat finds them, or when a rival that knows Reed Boats comes by canoe (from turn 53) | boats early: a home island is full after seven or eight cities, and what floats goes to the first who comes |
 | The Long Winter | ice over everything beyond 0.4 of the way to the poles; from turn 15 one tile thaws each turn, from the middle outwards, two while health is below 50. The tile tip says what is under the ice | plan for land that is not there yet; a sick planet gives land faster, at the usual price |
 | After the Smoke | health starts at 54, and about half the meadows, plains, and forests are worn (`was`); from health 60 one tile a turn comes back, two from 70, three from 80 | heal early, among dry years, to have good land at all |
 
@@ -113,8 +113,8 @@ where the computer wins about half:
 | Garden: Bean Folk / Wayfarers / Kiln Folk / Story Tellers / Grove Keepers | 7 / 6 / 7 / 7 / 9 |
 | Isles / Long Winter / After the Smoke, Bean Folk | 4 / 9 / 7 |
 
-The Isles on Hard are the hardest of these: Lady Lima is left alone on her island (she won 12 of 16), and the
-simulated player never sails to her. The Grove Keepers first had their extra food without losing work, and won 16 of 16
+The Isles on Hard were the hardest of these; why, and what was done about it, is in
+[The sea of the Isles](#the-sea-of-the-isles) (that table is from before). The Grove Keepers first had their extra food without losing work, and won 16 of 16
 on Normal at turn 114 instead of 143; the lost work and the ban on farms brought that to 15 of 16 at turn 130.
 
 ## Old places and great places
@@ -151,6 +151,66 @@ profile, so the story goes on in the next game.
 **Measured** (the simulator, the player's side played by the computer as a builder, 24 seeds a line, the same seeds with
 and without all this): on Hard it wins 37 games of 120 with them and 46 without, on five kinds of game; on Normal 22 of
 24 and 18 of 24. Neither difference is larger than luck can make it. Each people opens two or three old places.
+
+## The sea of the Isles
+
+The Scattered Isles used to be the Garden with water in between: a boat was good for war, and nobody else ever built
+one. Now the sea of this world holds two things to do (`src/rules/sea.ts`; the other worlds have neither).
+
+**Places at sea.** Six on a map, two different ones in each people's part of the open sea, two or three steps off the
+shore. They glitter like the old places. The first boat to come chooses:
+
+| Place | Now | For good |
+|---|---|---|
+| The sunken boat (one of those the old beans left in; it holds a page of their story) | +30 work in the nearest city | a reef: fish on this tile (+2 food), +2 health |
+| The silver shoal | the nearest city grows by 2, the planet loses 2 | 3 new fishing grounds around it (+2 food each) |
+| Beans adrift | a Seeder joins you, in the boat (if there is room) | +30 ideas |
+
+The card says whether your cities reach the tiles that would change, so the choice is a real one: a reef nobody can
+fish is only good for the planet.
+
+**Sea routes.** A boat with nobody in it that lies at a harbour on another island can stay there and trade: it is no
+longer yours to send about, and from then on it sails between that harbour and the nearest one of yours that starts no
+route yet. It carries food, work, or ideas: +4 each turn for the harbour that opened the route, +2 for the other. The
+city that opened it can change the cargo. There is one route between two peoples, so it matters who opens it, and one
+between islands of your own. A route ends when the two peoples go to war or a harbour changes hands, and it stops while
+an enemy's fighting boat lies in its way. On the map it is a line of buoys in its people's colour, with a little sail
+boat going to and fro that shows its cargo.
+
+**The rivals** do both. In peace each keeps one boat while there is something at sea for it: it brings Seeders to free
+islands when home is full (Old Fava more than Lady Lima, who wants only five cities), goes to places at sea it has
+seen, opens routes (to you, or between its own islands), and explores. Until turn 45 they stay in their own part of the
+sea. Lady Lima leaves the wreck to the fish, spares the young ones, and listens to the beans adrift; Old Fava takes. Her
+routes carry ideas, his work.
+
+**For a newcomer** one card with three lines comes with the first boat (once for each profile). An empty boat can
+explore by itself (K), like a Scout, and stops at anything that glitters.
+
+**Why the Isles were lost on Hard, and what was done** (the simulator; the player's side is played by the computer, which
+is not a person). Good play here is a player with Lady Lima's order of building who wants up to ten cities and goes
+straight for the World Garden. On Hard it won 118 of 300 games on the Isles and 196 of 300 on the Garden. Nearly every
+loss was Lady Lima's World Garden, around turn 110. It was not attacks (one city lost in 60 games), hunger, or slow
+boats (nobody built any), and not the late meeting either: with the peoples meeting on turn 11 it did no better (15 of
+100, against 17 for the plain builder). It was room. The Isles had the least land of the four worlds (40 % of the map;
+the others 46 to 50 %). A player who stops at five cities does about as well on both worlds (27 and 33 of 100). Allowed
+ten, it finds ten on the Garden and wins 62 of 100, but only eight on the Isles, and 39 of 100. So the Isles now have as
+much land as the Garden. Bigger free isles in the same amount of land made it worse (42 and 37 of 100), because the home
+islands shrank.
+
+| Hard, Bean Folk | before | now |
+|---|---|---|
+| Isles, good play | 118 of 300 | 177 of 300 |
+| Isles, good play that goes to sea early | (86 of 200) | 179 of 300 |
+| Isles, good play, more land but nothing to do at sea | | 103 of 200 |
+| Isles, builder as in the table above | 17 of 100 | 23 of 100 |
+| Isles, careless (gives orders one turn in three) | 1 of 100 | 2 of 100 |
+| Garden, good play | 196 of 300 | the same, game for game |
+| Long Winter / After the Smoke, good play | 70 / 73 of 100 | the same, game for game |
+
+On the other levels of the Isles: Normal, good play 53 → 57 of 60, careless 11 → 11; Easy, 60 → 60 and 40 → 37. What a
+route brings hardly moves these numbers (8 a turn instead of 4: 47 and 46 of 100): a route is worth having, but it does
+not decide a game. The price of the land: the water between two home islands is 2 tiles wide at the middle of the
+range, where it was 3. An older save keeps its map, and has routes but no places at sea.
 
 ## Veterans
 
@@ -536,7 +596,7 @@ get a head start in work and ideas).
 - **Mouse:** click a unit or a city to select it; click a tile to move there (a path is shown
   first; a second click confirms); drag or use the edges to pan; wheel to zoom.
 - **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
-  needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working or a Scout explores,
+  needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working, or a Scout or an empty boat explores,
   M sound.
 - **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
 

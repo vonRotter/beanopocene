@@ -40,7 +40,7 @@ const EN = {
   'world.garden': 'The Garden',
   'world.gardenInfo': 'A green, fresh world with room for everyone. A good first game.',
   'world.islands': 'The Scattered Isles',
-  'world.islandsInfo': 'Every people has an island of its own, and three small ones are free to take. Learn Reed Boats early: the sea has wrecks, silver shoals, and beans adrift, and a boat can open a sea route between two harbours.',
+  'world.islandsInfo': 'Every people has an island of its own, and three small ones are free to take. Learn Reed Boats early: things float out there for the first to find, and boats can trade.',
   'world.ice': 'The Long Winter',
   'world.iceInfo': 'Ice covers the north and the south. From turn {turn} it goes back, a little every turn, and new land comes up. On a sick planet it melts twice as fast. Point at the ice to see what is under it.',
   'world.worn': 'After the Smoke',
