@@ -19,6 +19,7 @@ import { findAt, findWay } from './finds';
 import type { ProjectKind } from './projects';
 import { neighbors, tileDist, within } from './hex';
 import { roll } from './rng';
+import { harbourFor, hasRoom, openRoute, openSea, routeHome, routeProblem, seaWorld, waterOf, type Cargo } from './sea';
 import type { BuildId, City, GameState, ThreatWhy } from './state';
 import { available, jobUnlocked, TECH_IDS, TECHS, type Job, type TechId } from './techs';
 import { PLACE, tileYield } from './terrain';
@@ -41,13 +42,15 @@ interface Mind {
   builds: (BuildingKind | WonderKind | ProjectKind)[];
   /** Cares for the planet: plants forests, offers a Green Pact, retires a Factory while its World Garden waits. */
   green: boolean;
+  /** What its sea routes carry. */
+  cargo: Cargo;
 }
 
 const MINDS: Record<number, Mind> = {
-  1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, green: true,
+  1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, green: true, cargo: 'ideas',
     builds: ['granary', 'library', 'storytree', 'park', 'workshop', 'walls', 'vault', 'riverclean', 'windsun', 'seeddrones', 'sunroofs', 'recycler',
       'smokecatch', 'garden', 'factory'] },
-  2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, green: false,
+  2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, green: false, cargo: 'work',
     builds: ['workshop', 'walls', 'pod', 'factory', 'clockwork', 'granary', 'library', 'lantern', 'windsun', 'park', 'recycler', 'riverclean'] },
 };
 const mind = (r: number): Mind => MINDS[r] ?? MINDS[2];
@@ -199,6 +202,7 @@ function actBoat(s: GameState, b: Unit, ev: TurnEvent[]): void {
   }
   const harbour = () => s.cities.filter((c) => c.owner === r && byWater(s, c.at)).sort((x, y) => tileDist(x.at, b.at, s.w) - tileDist(y.at, b.at, s.w))[0];
   if (!plan?.target || plan.byLand) {
+    if (actSea(s, b, ev)) return;
     // nothing to carry: home to the nearest harbour (the beans step off there)
     const h = harbour();
     if (h && b.at !== h.at) {
@@ -235,6 +239,120 @@ function actBoat(s: GameState, b: Unit, ev: TurnEvent[]): void {
     b.goal = wait;
     walkToGoal(s, b, ev);
   }
+}
+
+// ---------------------------------------------------------------- the sea of the Isles, in peace
+
+/** Water a people's boats go to: before the peoples meet (ISLES_MEET), a rival stays in its own part of the sea. */
+const mayGo = (s: GameState, r: number, i: number): boolean => s.players[r].human || s.turn >= ISLES_MEET || waterOf(s, i) === r;
+
+/** Sea places it knows of that nobody has used yet. */
+const seaPlaces = (s: GameState, r: number): number[] =>
+  (s.sea ?? []).filter((p) => p.by < 0 && !p.left && s.players[r].seen[p.at] && mayGo(s, r, p.at)).map((p) => p.at);
+
+/** Harbours it knows of that it could open a sea route to: another people's first, then its own on another island. */
+function routeGoals(s: GameState, r: number): City[] {
+  const seen = s.players[r].seen;
+  return s.cities.filter((c) => seen[c.at] && (c.owner === r || s.players[r].human || c.owner === 0) && !routeProblem(s, r, c))
+    .map((c) => ({ c, d: (c.owner === r ? 100 : 0) + routeHome(s, r, c)!.way.length }))
+    .sort((x, y) => x.d - y.d || x.c.id - y.c.id).map((o) => o.c);
+}
+
+/** The best place for a new city that a boat can bring a Seeder to, and the water beside it to land from, or null. */
+function overSea(s: GameState, r: number, from: number, b?: Unit, least = 7): { site: number; water: number } | null {
+  const land = landOwners(s), seen = s.players[r].seen, sea = openSea(s);
+  const list = seen.map((v, j) => (v && siteOk(s, r, j, land) ? { j, v: siteValue(s, j) - 0.4 * tileDist(from, j, s.w) } : null))
+    .filter((o): o is { j: number; v: number } => !!o && o.v > least).sort((x, y) => y.v - x.v || x.j - y.j).slice(0, 12);
+  for (const { j } of list) {
+    const area = landArea(s, j);
+    const water = within(j, 4, s.w, s.h).filter((k) => sea[k] && neighbors(k, s.w, s.h).some((n) => area[n]) && !s.units.some((o) => o.at === k && o.owner !== r))
+      .sort((x, y) => tileDist(x, j, s.w) - tileDist(y, j, s.w) || x - y).slice(0, 5).find((k) => !b || b.at === k || findPath(s, b, k));
+    if (water !== undefined) return { site: j, water };
+  }
+  return null;
+}
+
+/** The way for a boat to the nearest water it has seen that would show it something new (a sea place first), or null. */
+function seaExploreWay(s: GameState, b: Unit, ok: (i: number) => boolean): number[] | null {
+  const seen = s.players[b.owner].seen, from = new Map<number, number>([[b.at, b.at]]);
+  const queue = [b.at];
+  for (let k = 0; k < queue.length; k++) {
+    const cur = queue[k];
+    if (cur !== b.at && isWater(s, cur) && within(cur, sight(s, b), s.w, s.h).some((j) => !seen[j] && ok(j))) {
+      const way = [cur];
+      while (from.get(way[0]) !== b.at) way.unshift(from.get(way[0])!);
+      return way;
+    }
+    for (const j of neighbors(cur, s.w, s.h)) {
+      if (from.has(j) || !seen[j] || !ok(j) || !isWater(s, j) || !canEnter(s, b, j)) continue;
+      from.set(j, cur);
+      queue.push(j);
+    }
+  }
+  return null;
+}
+
+/** Is there anything at sea to build a boat for? */
+function seaCalls(s: GameState, r: number, home: City): boolean {
+  if (seaPlaces(s, r).length || routeGoals(s, r).length) return true;
+  const seen = s.players[r].seen;
+  return s.tiles.some((_, i) => !seen[i] && mayGo(s, r, i) && isWater(s, i) && neighbors(i, s.w, s.h).some((j) => seen[j] && isWater(s, j))) &&
+    neighbors(home.at, s.w, s.h).some((j) => isWater(s, j));
+}
+
+const boatsOf = (s: GameState, r: number): number =>
+  s.units.filter((u) => u.owner === r && isBoat(u)).length + s.cities.filter((c) => c.owner === r && c.build && isUnit(c.build) && UNITS[c.build].sea).length;
+
+/** A boat in peace: brings a Seeder over the water, looks at a sea place, opens a sea route, explores. False when there
+ * is nothing for it to do. */
+function actSea(s: GameState, b: Unit, ev: TurnEvent[]): boolean {
+  if (!seaWorld(s)) return false;
+  const r = b.owner, riders = passengers(s, b);
+  const go = (to: number): void => { if (b.at !== to) { b.goal = to; walkToGoal(s, b, ev); } };
+  const seeder = riders.find((o) => o.kind === 'seeder');
+  if (seeder) {
+    // (a place that was worth setting out for is worth going on to)
+    const to = overSea(s, r, b.at, b, 5);
+    if (!to) return false;
+    go(to.water);
+    if (b.at === to.water && seeder.moves > 1e-6) {
+      const shore = neighbors(b.at, s.w, s.h).filter((k) => canStand(s, k) && canEnter(s, seeder, k)).sort((x, y) => tileDist(x, to.site, s.w) - tileDist(y, to.site, s.w))[0];
+      if (shore !== undefined) {
+        step(s, seeder, shore, ev);
+        seeder.goal = to.site;
+      }
+    }
+    return true;
+  }
+  if (riders.length) return false;
+  // a Seeder waits by the water
+  const waits = hasRoom(s, b) ? s.units.find((o) => o.owner === r && o.kind === 'seeder' && o.aboard < 0 && o.goal < 0 && byWater(s, o.at)) : undefined;
+  if (waits && siteFor(s, r, waits.at) < 0 && overSea(s, r, waits.at, b)) {
+    const w = neighbors(waits.at, s.w, s.h).filter((j) => isWater(s, j) && (j === b.at || findPath(s, b, j)))[0];
+    if (w !== undefined) { go(w); return true; }
+  }
+  const place = seaPlaces(s, r).map((i) => ({ i, way: i === b.at ? [] : findPath(s, b, i) })).filter((o) => o.way).sort((x, y) => x.way!.length - y.way!.length)[0];
+  if (place?.way!.length) { go(place.i); return true; }
+  for (const c of routeGoals(s, r)) {
+    if (harbourFor(s, b) === c) {
+      const route = openRoute(s, b, c, mind(r).cargo);
+      if (route) ev.push({ kind: 'route', city: c.id, owner: r, other: c.owner });
+      return true;
+    }
+    const w = neighbors(c.at, s.w, s.h).filter((j) => isWater(s, j)).map((j) => ({ j, way: findPath(s, b, j) })).filter((o) => o.way).sort((x, y) => x.way!.length - y.way!.length)[0];
+    if (w) {
+      go(w.j);
+      return true;
+    }
+  }
+  let way = seaExploreWay(s, b, (i) => mayGo(s, r, i));
+  if (!way) return false;
+  // step by step, as far as it can today: every step may show it something better
+  while (way && b.moves > 1e-6 && step(s, b, way[0], ev)) {
+    if (ev.some((e) => e.kind === 'sea' && e.who === b.id) || seaPlaces(s, r).length) break;
+    way = seaExploreWay(s, b, (i) => mayGo(s, r, i));
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- what it thinks of you
@@ -435,6 +553,13 @@ function chooseBuild(s: GameState, c: City): BuildId | null {
   if (c.size >= 2 && seeders === 0 && n < m.cities && siteFor(s, r, c.at) >= 0) return 'seeder';
   const gardeners = mine.filter((u) => u.kind === 'gardener').length;
   if (opts.includes('gardener') && gardeners < Math.ceil(n / 2)) return 'gardener';
+  // the sea of the Isles: one boat at a time, while there is something to do with it, and a Seeder for it to carry when
+  // the home island is full
+  if (seaWorld(s) && opts.includes('canoe') && !war) {
+    const boats = boatsOf(s, r);
+    if (c.size >= 2 && boats && seeders === 0 && n < m.cities && overSea(s, r, c.at, s.units.find((o) => o.owner === r && isBoat(o)))) return 'seeder';
+    if (!boats && seaCalls(s, r, c)) return 'canoe';
+  }
   // a Green Pact means no new Factories
   const pact = stance(s, r).pact;
   for (const b of m.builds) {
@@ -491,6 +616,21 @@ function actSeeder(s: GameState, u: Unit, ev: TurnEvent[]): void {
   if (u.goal < 0 || !siteOk(s, u.owner, u.goal, land)) {
     // the best place it can walk to
     u.goal = sites(s, u.owner, u.at).slice(0, 6).find((j) => j === u.at || findPath(s, u, j)) ?? -1;
+  }
+  if (u.goal < 0 && seaWorld(s) && boatsOf(s, u.owner) && overSea(s, u.owner, u.at, s.units.find((o) => o.owner === u.owner && isBoat(o)))) {
+    // no room left on this island: into the boat, or to the harbour to wait for it
+    const boat = neighbors(u.at, s.w, s.h).find((j) => isWater(s, j) && boatAt(s, u.owner, j));
+    if (boat !== undefined) { step(s, u, boat, ev); return; }
+    const port = s.cities.filter((c) => c.owner === u.owner && byWater(s, c.at) && (c.at === u.at || findPath(s, u, c.at)))
+      .sort((a, b) => tileDist(a.at, u.at, s.w) - tileDist(b.at, u.at, s.w))[0];
+    if (port) {
+      if (port.at !== u.at) {
+        u.goal = port.at;
+        walkToGoal(s, u, ev);
+        u.goal = -1;
+      }
+      return;
+    }
   }
   if (u.goal < 0) {
     // nowhere left to settle: go home and join the city again
@@ -711,27 +851,34 @@ export function exploreWay(s: GameState, u: Unit, risky = danger(s, u.owner)): n
   return way;
 }
 
-/** Your Scouts that explore: at the end of your turn each one with moves left and no walk you gave it explores, a step
+/** The way of a boat that explores: to a sea place it knows of that nobody has used, or to where it sees new things. */
+export function boatExploreWay(s: GameState, b: Unit): number[] | null {
+  const place = seaPlaces(s, b.owner).map((i) => (i === b.at ? null : findPath(s, b, i))).filter((w): w is number[] => !!w?.length).sort((x, y) => x.length - y.length)[0];
+  return place ?? seaExploreWay(s, b, () => true);
+}
+
+/** Your Scouts that explore (and boats with nobody in them, when you ask them to): at the end of your turn each one with moves left and no walk you gave it explores, a step
  * at a time. It stops exploring (and asks for orders again) when there is nothing left it can safely reach, or when
  * it meets a people you had not met. */
 export function explore(s: GameState, owner = 0, ev: TurnEvent[] = []): Walk[] {
   const out: Walk[] = [];
-  for (const u of s.units.filter((x) => x.owner === owner && x.kind === 'scout' && x.explore)) {
+  const nextWay = (u: Unit): number[] | null => (isBoat(u) ? boatExploreWay(s, u) : exploreWay(s, u));
+  for (const u of s.units.filter((x) => x.owner === owner && (x.kind === 'scout' || (isBoat(x) && !passengers(s, x).length)) && x.explore)) {
     if (u.goal >= 0 || u.moves <= 1e-6 || u.aboard >= 0 || u.fortified || u.skip) continue;
     const known = met(s, owner), from = u.at, steps: number[] = [];
     let stop: 'done' | 'met' | null = null, other: number | undefined;
     while (u.moves > 1e-6 && s.units.includes(u)) {
-      const way = exploreWay(s, u);
+      const way = nextWay(u);
       if (!way) { stop = 'done'; break; }
       if (!step(s, u, way[0], ev)) break;
       steps.push(u.at);
       // it waits there for you to choose, and explores on next turn
-      if (ev.some((e) => e.kind === 'find' && e.who === u.id)) break;
+      if (ev.some((e) => (e.kind === 'find' || e.kind === 'sea') && e.who === u.id)) break;
       other = met(s, owner).find((p) => !known.includes(p));
       if (other !== undefined) { stop = 'met'; break; }
     }
     // nothing more to see this turn: next turn might still have some (it only stops when there is none at all)
-    if (!stop && u.moves <= 1e-6 && !exploreWay(s, u)) stop = 'done';
+    if (!stop && u.moves <= 1e-6 && !nextWay(u)) stop = 'done';
     if (steps.length) out.push({ unit: u, from, steps });
     if (stop) {
       u.explore = false;

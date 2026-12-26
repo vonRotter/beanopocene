@@ -73,7 +73,7 @@ export interface Unit {
   /** A Gardener that keeps working: when it has nothing to do at the end of your turn, it picks its next farm, mine,
    * road, or forest by itself (ai.ts keepWorking). On for new Gardeners. */
   keep?: boolean;
-  /** A Scout that explores by itself: at the end of your turn it walks toward land nobody of its people has seen, away
+  /** A Scout (or a boat with nobody in it) that explores by itself: at the end of your turn it walks toward land nobody of its people has seen, away
    * from danger (ai.ts explore). Off until you turn it on. */
   explore?: boolean;
   /** Fights won, the name it got with its first star, and what it is good at (vets.ts). */

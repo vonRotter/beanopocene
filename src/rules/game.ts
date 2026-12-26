@@ -14,6 +14,7 @@ import type { AskId, BuildId, City, GameState, Level, Player, ThreatWhy } from '
 import { available, buildingUnlocked, jobUnlocked, projectUnlocked, TECHS, unitUnlocked, type Job, type TechId } from './techs';
 import { canFarm, canMine, PLACE, PLACE_HEALTH, TERRAIN, tileYield, type Yield } from './terrain';
 import { findAt, noteSights, openFind, placeFinds, restGiants, rivalPick, type FindKind } from './finds';
+import { endRoutes, placeSea, rivalUse, routeYield, seaAt, useSea, type SeaKind } from './sea';
 import { has, HEAL } from './vets';
 import { folkOf, thaw, unitCost, WAY_GROW, WORN_HEALTH, type FolkId, type WorldId } from './worlds';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
@@ -93,6 +94,7 @@ export function newGame(seed: number, me: { leader: string; color: number }, lev
     }
   }
   placeFinds(s);
+  placeSea(s);
   for (const u of s.units) reveal(s, u.owner, u.at, UNITS[u.kind].sight + 1);
   return s;
 }
@@ -281,6 +283,16 @@ export function step(s: GameState, u: Unit, to: number, ev: TurnEvent[] = []): b
       ev.push({ kind: 'findTaken', city: -1, owner: u.owner, at: to, find: f.kind, tiles });
     }
   }
+  // a boat comes to a place at sea: the same
+  const p = isBoat(u) ? seaAt(s, to) : undefined;
+  if (p) {
+    if (s.players[u.owner].human) {
+      if (!p.left || u.goal === to) {
+        u.goal = -1;
+        ev.push({ kind: 'sea', city: -1, owner: u.owner, at: to, who: u.id, sea: p.kind });
+      }
+    } else ev.push({ kind: 'seaTaken', city: -1, owner: u.owner, at: to, sea: p.kind, tiles: useSea(s, u, p, rivalUse(s, u, p)) });
+  }
   return true;
 }
 
@@ -449,6 +461,12 @@ export function cityWork(s: GameState, c: City, land = landOwners(s)): { tiles: 
   if (byWater(s, c.at) && holds(s, c.owner, 'lantern')) ideasFlat += 1;
   total.work = Math.floor(total.work * (1 + workPct) + 0.5);
   total.ideas = Math.floor(total.ideas * (1 + ideasPct) + 0.5) + ideasFlat;
+  if (s.routes?.length) {
+    const sea = routeYield(s, c);
+    total.food += sea.food;
+    total.work += sea.work;
+    total.ideas += sea.ideas;
+  }
   return { tiles, total };
 }
 
@@ -668,7 +686,8 @@ export interface TurnEvent {
     | 'fight' | 'captured' | 'founded' | 'sentHome' | 'gone' | 'war' | 'peaceOffer' | 'warn' | 'threat'
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
     | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory' | 'gardenWaits' | 'retired'
-    | 'ask' | 'askDone' | 'backDown' | 'explored' | 'thaw' | 'find' | 'findTaken' | 'sight';
+    | 'ask' | 'askDone' | 'backDown' | 'explored' | 'thaw' | 'find' | 'findTaken' | 'sight'
+    | 'sea' | 'seaTaken' | 'route' | 'routeLost';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -702,6 +721,8 @@ export interface TurnEvent {
   /** One of your units came to an old place ('find'), or a rival opened one ('findTaken'). */
   find?: FindKind;
   who?: number;
+  /** One of your boats came to a place at sea ('sea'), or a rival's boat used one ('seaTaken'). */
+  sea?: SeaKind;
   /** For 'wonder': the cities (of any people) that were building it too and stopped. */
   lost?: number[];
 }
@@ -709,6 +730,7 @@ export interface TurnEvent {
 /** Ends the turn for everyone: work goes on, cities grow and build, research moves, units get their moves back. */
 export function endTurn(s: GameState): TurnEvent[] {
   const ev: TurnEvent[] = [];
+  endRoutes(s, ev);
   // Gardeners' work first (a cleared forest's work counts this turn)
   for (const u of s.units) {
     if (!u.job) continue;
@@ -878,7 +900,7 @@ function finishWonder(s: GameState, c: City, w: WonderKind, ev: TurnEvent[]): vo
  * end of the turn. */
 export function waiting(s: GameState, player = 0): Unit[] {
   return s.units.filter((u) => u.owner === player && u.moves > 1e-6 && !u.fortified && !u.skip && !u.job && u.goal < 0 &&
-    !(u.kind === 'gardener' && u.keep) && !(u.kind === 'scout' && u.explore));
+    !(u.kind === 'gardener' && u.keep) && !((u.kind === 'scout' || (isBoat(u) && !passengers(s, u).length)) && u.explore));
 }
 
 /** The player's cities with nothing to build. */

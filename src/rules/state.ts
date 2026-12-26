@@ -147,4 +147,7 @@ export interface GameState {
   /** Old places and great places (finds.ts). Not in saves from before they came. */
   finds?: import('./finds').Find[];
   sights?: import('./finds').Sight[];
+  /** The Scattered Isles only (sea.ts): the places at sea, and the sea routes. Not in saves from before they came. */
+  sea?: import('./sea').SeaPlace[];
+  routes?: import('./sea').Route[];
 }
