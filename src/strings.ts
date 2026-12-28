@@ -5,7 +5,7 @@ const EN = {
   'title.tag': 'Grow a people. Keep a planet.',
   'title.continue': 'Continue (turn {turn})',
   'title.new': 'New game',
-  'title.back': 'Back to the island',
+  'title.back': 'Back to Couch',
   'title.early': 'Explore, grow, meet your rivals, care for the planet, and race for the wonders.',
   'title.newSure': 'Start a new game? The saved game is replaced.',
   'title.yes': 'Yes, start over',
@@ -217,7 +217,7 @@ const EN = {
   'toast.soundOn': 'Sound on',
   'toast.soundOff': 'Sound off',
   'pause.title2': 'To the title screen',
-  'pause.back': 'Save and go back to the island',
+  'pause.back': 'Save and go back to Couch',
 
   'controls.title': 'Controls',
   'controls.body':

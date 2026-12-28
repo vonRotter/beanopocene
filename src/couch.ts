@@ -1,6 +1,6 @@
 // The link with Couch Party Island (vonrotter.github.io/couch). Opened from the island as
 // ?profile=<id>&name=<name>&return=<url>&lang=en|no (launchGuest there), saves are kept per profile, your people
-// wear the profile's colour, and a button leads back to the island. Opened any other way, nothing changes.
+// wear the profile's colour, and a button leads back to Couch. Opened any other way, nothing changes.
 // Both games live on the same site, so the island's profile list (localStorage) can be read here.
 
 export interface CouchSession {
@@ -22,7 +22,7 @@ const SHARED_KEY = 'couch.profile';
 /** The island's player colours (core/palette.js there), by profile colour index. */
 export const PLAYER_COLORS = [0xff5d73, 0xffc93c, 0x3ddc97, 0x4cc9f0, 0x9b5de5, 0xff8c42];
 
-/** Only send players back to the island's own site (or a local dev server). */
+/** Only send players back to Couch's own site (or a local dev server). */
 function safeBack(url: string | null): string {
   if (!url) return '';
   try {

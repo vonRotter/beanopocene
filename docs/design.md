@@ -650,7 +650,7 @@ light; factories smoke.
 ## Milestone plan
 
 1. **Early build (for the cabinet):** a generated map, the board, the camera, explore, found
-   cities, grow, build units, end turn, save per profile, a way back to the island.
+   cities, grow, build units, end turn, save per profile, a way back to Couch.
 2. **Research and building:** the tech tree, buildings, improvements, the city screen.
 3. **Rivals:** the two computer peoples, combat, diplomacy, borders.
 4. **The footprint:** planet health, its effects on the map, the sky, the Green Pact.
