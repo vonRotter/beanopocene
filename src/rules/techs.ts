@@ -12,7 +12,7 @@ export type Job = 'farm' | 'mine' | 'road' | 'clear' | 'plant';
 export type TechId =
   | 'gathering' | 'fire' | 'farming' | 'clay' | 'stone' | 'boats' | 'letters' | 'wheel' | 'bronze'
   | 'iron' | 'steam' | 'press' | 'medicine' | 'factories' | 'rails' | 'rifles'
-  | 'spark' | 'windsun' | 'recycling' | 'cleaner' | 'living';
+  | 'spark' | 'windsun' | 'recycling' | 'cleaner' | 'living' | 'moonbean';
 
 export interface TechDef {
   age: Age;
@@ -23,6 +23,8 @@ export interface TechDef {
   jobs?: Job[];
   wonders?: WonderKind[];
   projects?: ProjectKind[];
+  /** It opens the Great Beanstalk (stalk.ts). */
+  stalk?: boolean;
 }
 
 export const TECHS: Record<TechId, TechDef> = {
@@ -47,6 +49,7 @@ export const TECHS: Record<TechId, TechDef> = {
   recycling: { age: 'spark', cost: 595, needs: ['spark'], buildings: ['recycler'] },
   cleaner: { age: 'spark', cost: 645, needs: ['recycling'], projects: ['smokecatch'] },
   living: { age: 'spark', cost: 1100, needs: ['windsun', 'cleaner'], wonders: ['garden'] },
+  moonbean: { age: 'spark', cost: 700, needs: ['spark'], stalk: true },
 };
 
 export const TECH_IDS = Object.keys(TECHS) as TechId[];

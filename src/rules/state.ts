@@ -9,7 +9,7 @@ import type { Victory, WonderKind } from './wonders';
 import type { FolkId, WorldId } from './worlds';
 
 /** What a city can build: a unit, a building, a wonder, or a planet project. */
-export type BuildId = UnitKind | BuildingKind | WonderKind | ProjectKind;
+export type BuildId = UnitKind | BuildingKind | WonderKind | ProjectKind | 'stalk';
 
 /** How hard the rivals are (docs/design.md, "Help for new players"). */
 export type Level = 'easy' | 'normal' | 'hard';
@@ -70,8 +70,8 @@ export interface Stance {
 }
 
 /** Why a rival threatens you: it is much stronger than your fighters near its border, it has no land left to settle,
- * or you said no to one of its asks. */
-export type ThreatWhy = 'weak' | 'land' | 'no';
+ * you said no to one of its asks, or your beanstalk is in the clouds and its own is not. */
+export type ThreatWhy = 'weak' | 'land' | 'no' | 'stalk';
 
 /** A rival's ask (Lady Lima's first, then Old Fava's). */
 export type AskId =
@@ -150,4 +150,6 @@ export interface GameState {
   /** The Scattered Isles only (sea.ts): the places at sea, and the sea routes. Not in saves from before they came. */
   sea?: import('./sea').SeaPlace[];
   routes?: import('./sea').Route[];
+  /** The Great Beanstalks (stalk.ts), at most one for each people. Not in saves from before they came. */
+  stalks?: import('./stalk').Stalk[];
 }

@@ -21,6 +21,8 @@ export interface Sense {
   guard: number | null;
   /** It wants more cities and knows no place left to settle. */
   hungry: boolean;
+  /** Your beanstalk is in the clouds and higher than its own (Old Fava minds). */
+  stalk?: boolean | undefined;
 }
 
 /** The first turn a rival asks anything, and the turns between two asks of the same rival. */

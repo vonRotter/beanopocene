@@ -40,6 +40,10 @@ What works now:
   empty boat at a harbour on another island can stay and trade between there and your nearest harbour from then on (+4
   food, work, or ideas each turn for you, +2 for them), until there is a war. The rivals do both, too. A card explains
   it once, with your first boat. An empty boat can explore by itself (K).
+- **The Great Beanstalk**, a fourth way to win. The Moon Bean lets a city plant it, and every city can feed it with its
+  work until it reaches the moon. It needs a clear sky to grow well, its people choose how to go on at three heights
+  (the last one belongs to a sleeping giant), and whoever takes its city takes it too. The rivals grow their own. T, or
+  the button in the top bar, shows how tall they all are. `tests/stalk.mjs` plays it in a browser.
 - Veterans: a fighter gets a name and a star with its first win, a second star with its third, and for each star you
   choose what it is good at (bold, steady, quick, or healer). It keeps them when it is upgraded.
 - Your people start with a seeder, a scout, and a stick-bean. Move them (a path is shown first; click again to
@@ -109,7 +113,7 @@ What works now:
   retires its Factories when the planet is low or it holds the World Garden; Old Fava's Folk never do.
 - A finished World Garden waits for the planet: if health is below 75 the care win waits (the top bar shows
   "🌷 75", the planet card says how fast health is moving), and it comes on the first turn health reaches 75.
-- Three ways to win, for every people: by care (the World Garden while the planet's health is 75 or more),
+- Four ways to win, for every people: by care (the World Garden while the planet's health is 75 or more), by the beanstalk,
   by conquest (every other people's first city), or by points after turn 200. The ways to win card (V) shows
   how far each one is.
 - Factories smoke, Wind and Sun Farms turn, and Parks and Recyclers show on the city.

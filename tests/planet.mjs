@@ -26,7 +26,9 @@ const set = (health, blds, size) => page.evaluate(([health, blds, size]) => {
 }, [health, blds, size]);
 
 try {
-  await page.goto(URL + '?profile=planet');
+  // the same music every run (each piece is composed by chance, and a slow one has fewer tones than the check expects)
+await page.addInitScript(() => { let a = 7; Math.random = () => { a = (a * 1664525 + 1013904223) % 4294967296; return a / 4294967296; }; });
+await page.goto(URL + '?profile=planet');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await page.waitForSelector('.menu.title');

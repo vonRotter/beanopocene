@@ -352,3 +352,21 @@ button:focus-visible { outline: 3px solid #4cc9f0; outline-offset: 2px; }
 .menu.sea-first .card { max-width: 560px; }
 .menu.sea-first ul { margin: 10px 0; padding-left: 22px; text-align: left; }
 .menu.sea-first li { margin: 8px 0; }
+
+/* the Great Beanstalk */
+.top .stalk-btn { border: 2px solid #a9d88f; background: #eaf8df; border-radius: 999px; padding: 4px 12px; font-size: 15px; font-weight: 600; color: #2f6a2a; }
+.stalk-row { margin: 10px 0; }
+.stalk-row .who { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; }
+.stalk-row .who span { margin-left: auto; font-weight: 400; color: #5a5070; font-size: 15px; }
+.stalk-row .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, 0.15); }
+.bar.stalk i { background: linear-gradient(90deg, #6fbf4f, #a5e07c); }
+.bar.stalk u { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(43, 36, 64, 0.3); }
+.menu.stalk-card .tips { margin: 4px 0; padding-left: 20px; }
+.menu.stalk-card .tips li { margin: 4px 0; }
+/* watching the climb: the board, and one small button */
+.menu.watch { background: none; place-items: end center; padding-bottom: 26px; }
+.menu.watch .card { background: none; border: none; box-shadow: none; padding: 0; min-width: 0; }
+.menu.watch h1 { display: none; }
+/* looking up along a beanstalk: nothing in the way */
+.hud.watching .top, .hud.watching .panel, .hud.watching #end, .hud.watching .tip, .hud.watching .citytag { opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+.bar.stalk span { display: block; line-height: 20px; }

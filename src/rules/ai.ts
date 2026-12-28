@@ -19,6 +19,7 @@ import { findAt, findWay } from './finds';
 import type { ProjectKind } from './projects';
 import { neighbors, tileDist, within } from './hex';
 import { roll } from './rng';
+import { heightOf, stalkOf } from './stalk';
 import { harbourFor, hasRoom, openRoute, openSea, routeHome, routeProblem, seaWorld, waterOf, type Cargo } from './sea';
 import type { BuildId, City, GameState, ThreatWhy } from './state';
 import { available, jobUnlocked, TECH_IDS, TECHS, type Job, type TechId } from './techs';
@@ -39,7 +40,7 @@ interface Mind {
   /** Each turn of a long war, the chance it offers peace even when it is not losing. */
   peace: number;
   /** Buildings, wonders, and planet projects, most wanted first. */
-  builds: (BuildingKind | WonderKind | ProjectKind)[];
+  builds: (BuildingKind | WonderKind | ProjectKind | 'stalk')[];
   /** Cares for the planet: plants forests, offers a Green Pact, retires a Factory while its World Garden waits. */
   green: boolean;
   /** What its sea routes carry. */
@@ -49,9 +50,9 @@ interface Mind {
 const MINDS: Record<number, Mind> = {
   1: { cities: 5, warMood: -6, bold: 0, odds: 0.6, peace: 0.15, green: true, cargo: 'ideas',
     builds: ['granary', 'library', 'storytree', 'park', 'workshop', 'walls', 'vault', 'riverclean', 'windsun', 'seeddrones', 'sunroofs', 'recycler',
-      'smokecatch', 'garden', 'factory'] },
+      'smokecatch', 'garden', 'factory', 'stalk'] },
   2: { cities: 6, warMood: -4, bold: 0.03, odds: 0.4, peace: 0.06, green: false, cargo: 'work',
-    builds: ['workshop', 'walls', 'pod', 'factory', 'clockwork', 'granary', 'library', 'lantern', 'windsun', 'park', 'recycler', 'riverclean'] },
+    builds: ['workshop', 'walls', 'pod', 'factory', 'clockwork', 'granary', 'library', 'lantern', 'windsun', 'park', 'recycler', 'riverclean', 'stalk'] },
 };
 const mind = (r: number): Mind => MINDS[r] ?? MINDS[2];
 
@@ -96,7 +97,8 @@ export function rivalsAct(s: GameState): TurnEvent[] {
         retireFactory(c);
         ev.push({ kind: 'retired', city: c.id, owner: p.id });
       }
-      if (!c.build) {
+      // (a city that feeds the beanstalk looks every turn for something it needs more)
+      if (!c.build || c.build === 'stalk') {
         c.build = chooseBuild(s, c);
         // everyone hears when a rival starts a wonder (the World Garden can win the game; the others can be raced for)
         if (c.build && isWonder(c.build)) ev.push({ kind: 'wonderStarted', city: c.id, owner: p.id, wonder: c.build });
@@ -156,7 +158,9 @@ function planWar(s: GameState, r: number): WarPlan {
   const home = own.find((c) => c.capital && c.orig === r) ?? own[0];
   if (!home || !atWar(s, r, 0)) return { target: null, byLand: true, pickup: null, area: null };
   const seen = s.players[r].seen;
-  const target = s.cities.filter((c) => c.owner === 0 && seen[c.at]).sort((a, b) => tileDist(a.at, home.at, s.w) - tileDist(b.at, home.at, s.w))[0] ?? null;
+  // the city with your beanstalk first (everyone can see where it stands), then the nearest
+  const tall = stalkOf(s, 0), high = (c: City) => Number(!!tall && heightOf(tall.grown) >= 2 && tall.city === c.id);
+  const target = s.cities.filter((c) => c.owner === 0 && seen[c.at]).sort((a, b) => high(b) - high(a) || tileDist(a.at, home.at, s.w) - tileDist(b.at, home.at, s.w))[0] ?? null;
   if (!target) return { target: null, byLand: true, pickup: null, area: null };
   const area = landArea(s, target.at);
   if (area[home.at]) return { target, byLand: true, pickup: null, area };
@@ -395,19 +399,21 @@ export function sense(s: GameState, r: number): Sense {
       if (u.owner === 0 && landFighter(u) && near.some((c) => tileDist(c.at, u.at, s.w) <= 2)) guard += UNITS[u.kind].attack + UNITS[u.kind].defense;
     }
   }
-  return { army: army(s, r), guard, hungry: mind(r).bold > 0 && s.turn >= 30 && hungry(s, r) };
+  const up = stalkOf(s, 0), own2 = stalkOf(s, r);
+  const stalk = mind(r).bold > 0 && !!up && heightOf(up.grown) >= 2 && up.grown > (own2?.grown ?? 0);
+  return { army: army(s, r), guard, stalk, hungry: mind(r).bold > 0 && s.turn >= 30 && hungry(s, r) };
 }
 
 /** How much stronger than your guard near its border its army must be, for each reason to threaten (and then to go
  * to war): half again for "you look weak", a quarter when it has no land or you said no to it. */
-export const THREAT_EDGE: Record<ThreatWhy, number> = { weak: 1.5, land: 1.25, no: 1.25 };
+export const THREAT_EDGE: Record<ThreatWhy, number> = { weak: 1.5, land: 1.25, no: 1.25, stalk: 1.1 };
 /** Each turn the reason holds, the chance it threatens: its boldness, twice over. */
 const threatChance = (m: Mind): number => 2 * m.bold;
 
 /** Does the reason for a threat hold now? */
 export function threatHolds(k: Sense, why: ThreatWhy): boolean {
   if (k.guard === null || k.army < THREAT_EDGE[why] * k.guard) return false;
-  return why !== 'land' || k.hungry;
+  return why === 'land' ? k.hungry : why === 'stalk' ? !!k.stalk : true;
 }
 
 function think(s: GameState, r: number, ev: TurnEvent[]): void {
@@ -438,10 +444,10 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
     const k = sense(s, r);
     const mayStart = s.level !== 'easy';
     if (mayStart && !d.threat && !d.pact && s.turn >= 40 && s.turn >= d.calm && m.bold > 0) {
-      const why: ThreatWhy | null = threatHolds(k, 'land') ? 'land' : threatHolds(k, 'weak') ? 'weak' : null;
+      const why: ThreatWhy | null = threatHolds(k, 'stalk') ? 'stalk' : threatHolds(k, 'land') ? 'land' : threatHolds(k, 'weak') ? 'weak' : null;
       if (why && roll(s) < threatChance(m)) {
         d.threat = { turn: s.turn, why };
-        remember(s, r, why === 'land' ? 'threatLand' : 'threat');
+        remember(s, r, why === 'stalk' ? 'threatStalk' : why === 'land' ? 'threatLand' : 'threat');
         ev.push({ kind: 'threat', city: -1, owner: r, why });
       }
     }
@@ -488,7 +494,7 @@ function think(s: GameState, r: number, ev: TurnEvent[]): void {
  * steam, and Factories, and anything else that makes work. A step on the way to a liked tech is liked a little too. */
 export const LIKES: Record<number, Partial<Record<TechId, number>>> = {
   1: { farming: 1, letters: 3, press: 1, medicine: 3, windsun: 3, recycling: 1, living: 2 },
-  2: { stone: 1, bronze: 3, iron: 1, steam: 3, factories: 2, rails: 1, windsun: 3 },
+  2: { stone: 1, bronze: 3, iron: 1, steam: 3, factories: 2, rails: 1, windsun: 3, moonbean: 2 },
 };
 /** Now and then a rival follows its curiosity: the cheapest tech, whatever it likes. */
 export const CURIOUS = 0.15;

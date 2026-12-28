@@ -21,7 +21,7 @@ import { changedLand, hasProject, isProject, PROJECT_KINDS, SUNROOF_HEAL, type P
 import { capitalsHeld, CARE_HEALTH, isWonder, LAST_TURN, PROJECT_POINTS, scoreOf, wonderCity, WONDER_KINDS, wondersOpen, type WonderKind } from './rules/wonders';
 import type { BuildingKind } from './rules/buildings';
 import {
-  costFor, droneTiles, gardenWaiting, passengers, retireFactory, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isUnit, jobProblem, JOB_TURNS, jobTurns, cityTileYield, RIVALS,
+  costFor, droneTiles, gardenWaiting, passengers, retireFactory, upgrade, upgradeCost, upgradeOf, upgradeProblem, buildOptions, cityAt, cityWork, findPath, foundCity, foundProblem, ideasPerTurn, idleCities, isStalk, isUnit, paceOf, jobProblem, JOB_TURNS, jobTurns, cityTileYield, RIVALS,
   maxMoves, met, migrate, needFor, newGame, pathTurns, reachable, setResearch, startJob, surplus, turnsToBuild, turnsToGrow, turnsToLearn,
   unitsAt, vision, waiting, walkToGoal, type TurnEvent,
 } from './rules/game';
@@ -50,6 +50,10 @@ import {
   seaProblem, seaWorld, SHOAL_FISH, shoalSpots, useSea, WRECK_WORK, type Cargo, type SeaPlace, type SeaUse,
 } from './rules/sea';
 import { Sea } from './render/sea';
+import { Stalks } from './render/stalk';
+import {
+  GUESTS, growthFrom, guests, HEIGHTS, heightOf, LEAVES, lightAt, MOON, OWN_WORK, pickDue, pickStalk, SNEEZE, SOUP, STALK_PICKS, stalkOf, TIPTOE, TIPTOE_UP, type Stalk, type StalkPick,
+} from './rules/stalk';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
 const SAVE = 'beanopocene.save';
@@ -102,6 +106,10 @@ export class Game {
   /** Old places and great places on the board. */
   private readonly finds = new Finds();
   private readonly seaView = new Sea();
+  private readonly stalks = new Stalks();
+  /** The camera looks up along a beanstalk (its city, and for how long), or null. */
+  private lookUp: { city: number; t: number; hold: number; done?: () => void } | null = null;
+  private upNow = 0;
   /** How far away the camera was before it went close to look at something, or 0. */
   private distWas = 0;
   private readonly cityOwner = new Map<number, number>();
@@ -151,7 +159,7 @@ export class Game {
     const sc = this.sun.shadow.camera;
     sc.left = -34; sc.right = 34; sc.top = 24; sc.bottom = -24; sc.near = 1; sc.far = 90;
     this.sun.shadow.bias = -0.0008;
-    this.scene.add(this.sun, this.sun.target, this.life.group, this.finds.group, this.seaView.group);
+    this.scene.add(this.sun, this.sun.target, this.life.group, this.finds.group, this.seaView.group, this.stalks.group);
     this.hud = new Hud(host);
     this.sprout = div('sprout', this.hud.root);
     this.sprout.hidden = true;
@@ -412,10 +420,16 @@ export class Game {
     // Sprout shows the controls one step at a time; without Sprout, the whole list comes up once
     if (!saved && this.s.help < 0) this.hud.toast(t('controls.body'), 9);
     if (!this.s.players[0].alive) this.gameOver();
+    // a choice the beanstalk was waiting for when the game was closed
+    this.askStalk();
   }
 
   /** (Re)builds the board and pieces for the current game. */
   private build(): void {
+    this.stalks.clear();
+    this.stalks.endParty();
+    this.lookUp = null;
+    this.upNow = 0;
     if (this.board) {
       this.scene.remove(this.board.group);
       this.board.dispose();
@@ -473,6 +487,7 @@ export class Game {
     this.life.show(s, this.board!);
     this.finds.show(s, this.board!);
     this.seaView.show(s, this.board!);
+    this.stalks.show(s, this.board!, snap || this.demo);
     for (const [id, v] of this.units) {
       if (!s.units.some((u) => u.id === id)) {
         this.scene.remove(v.group);
@@ -531,7 +546,7 @@ export class Game {
       v.show(s, c, this.board!, { roofs: hasProject(s, c.owner, 'sunroofs'), catchers: hasProject(s, c.owner, 'smokecatch'), bloom: s.health >= CARE_HEALTH });
       v.group.visible = !!seen[c.at];
       const tag = this.cityTags.get(c.id)!;
-      const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)} · ${this.turnsText(turnsToBuild(s, c))}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
+      const build = c.owner === 0 && c.build ? `<span class="tb">${this.buildName(c.build)}${c.build === 'stalk' ? '' : ` · ${this.turnsText(turnsToBuild(s, c))}`}</span>` : c.owner === 0 ? `<span class="tb idle">?</span>` : '';
       tag.innerHTML = `<span class="sz" style="background:${css(s.players[c.owner].color)}">${c.size}</span><span class="nm">${c.name}</span>${build}`;
       tag.classList.toggle('mine', c.owner === 0);
     }
@@ -985,13 +1000,13 @@ export class Game {
         return;
       case 'war': {
         // a war after a threat says why: you looked weak, it wanted your land, or you said no to it
-        const key = e.why === 'weak' ? 'msg.war.2' : e.why === 'land' ? 'msg.war.land' : e.why === 'no' ? 'msg.war.no' : 'msg.war.1';
+        const key = e.why === 'weak' ? 'msg.war.2' : e.why === 'land' ? 'msg.war.land' : e.why === 'no' ? 'msg.war.no' : e.why === 'stalk' ? 'msg.war.stalk' : 'msg.war.1';
         sfx('war');
         this.say(e.owner!, t(key));
         return;
       }
       case 'threat':
-        this.say(e.owner!, t(e.why === 'land' ? 'msg.threat.land' : 'msg.threat', { people: the(P(e.owner).people) }));
+        this.say(e.owner!, t(e.why === 'land' ? 'msg.threat.land' : e.why === 'stalk' ? 'msg.threat.stalk' : 'msg.threat', { people: the(P(e.owner).people) }));
         return;
       case 'backDown':
         this.say(e.owner!, t('msg.backDown'));
@@ -1089,7 +1104,47 @@ export class Game {
         this.hud.toast(`🧭 <b>${text}</b>`, 8);
         return;
       }
+      case 'stalkPlanted': {
+        const c = s.cities.find((x) => x.id === e.city);
+        if (!c) return;
+        if (e.owner === 0) {
+          sfx('wonder');
+          this.enqueue(() => this.hud.menu({
+            cls: 'stalk-msg', title: `🌱 ${t('stalk.title')}`, html: `<p>${t('stalk.planted', { name: c.name })}</p><p>${t('stalk.plantedHow')}</p>`,
+            items: [{ label: t('msg.ok'), cls: 'primary', act: () => this.menuDone() }], back: () => this.menuDone(),
+          }));
+        } else this.say(e.owner!, t(`stalk.theirs.${e.owner === 1 ? 1 : 2}`));
+        return;
+      }
+      case 'stalkUp': {
+        const k = s.stalks?.find((x) => x.city === e.city);
+        if (!k || e.n === 4) return; // (the moon: the victory card)
+        if (e.owner === 0) this.askStalk();
+        else this.hud.toast(`${dot(e.owner)}🌱 <b>${t(`stalk.up.${e.n}` as StringKey, { people: P(e.owner).people })}</b>`, 9);
+        return;
+      }
+      case 'stalkStorm':
+        if (e.owner === 0) this.hud.toast(`🌬 ${t('stalk.storm', { n: e.n! })}`, 6);
+        return;
+      case 'stalkTaken': {
+        const c = s.cities.find((x) => x.id === e.city)!;
+        sfx(e.owner === 0 ? 'wonder' : 'war');
+        const text = e.owner === 0 ? t('stalk.takenMine', { name: c.name }) : t(e.other === 0 ? 'stalk.takenTheirs' : 'stalk.takenOther', { people: P(e.owner).people, name: c.name });
+        this.hud.toast(`${dot(e.owner)}🌱 <b>${text}</b>`, 9);
+        return;
+      }
       case 'victory':
+        if (e.how === 'climb') {
+          // the camera follows the beans up to the moon, and then the card comes
+          const k = s.stalks!.find((x) => x.owner === e.owner && x.grown >= MOON)!;
+          this.enqueue(() => {
+            if (e.owner === 0) sfx('victory');
+            this.stalks.startParty();
+            this.hud.menu({ cls: 'watch', title: '', items: [{ label: t('stalk.skip'), act: () => { if (this.lookUp) this.lookUp.hold = Math.min(this.lookUp.hold, this.lookUp.t); } }] });
+            this.watchStalk(k, 10.5, () => this.showVictory());
+          });
+          return;
+        }
         this.enqueue(() => {
           if (s.over?.player === 0) sfx('victory');
           this.showVictory();
@@ -1669,6 +1724,8 @@ export class Game {
       const who = c ? `<b class="dot" style="background:${css(s.players[c.owner].color)}"></b>${c.owner === 0 ? `${t('win.you')} (${c.name})` : s.players[c.owner].people}` : `<span class="free">${t('win.wonderFree')}</span>`;
       return `<li title="${t(`wonderInfo.${w}` as StringKey)}"><span>🏛 ${t(`wonder.${w}` as StringKey)}</span><span>${who}</span></li>`;
     }).join('');
+    const stalks = (s.stalks ?? []).filter((k) => k.owner === 0 || this.known.has(k.owner)).map((k) => `${k.owner === 0 ? t('win.you') : s.players[k.owner].people}: ${Math.round((k.grown / MOON) * 100)} %`).join(' · ') ||
+      t('win.climbNone', { tech: yes(me.known.includes('moonbean')) });
     const turns = s.turn <= LAST_TURN ? t('win.turns', { turn: s.turn, last: LAST_TURN, left: LAST_TURN - s.turn + 1 }) : t('win.turnsOver', { turn: s.turn });
     const gardenWho = garden ? (garden.owner === 0 ? t('win.yes') : s.players[garden.owner].people) : t('win.nobody');
     const gardenText = garden && gardenWaiting(s) ? t('win.gardenWaits', { who: gardenWho }) : gardenWho;
@@ -1676,13 +1733,96 @@ export class Game {
       cls: 'winning', title: `🏆 ${t('win.title')}`,
       html:
         `<p class="status">${turns}</p>` +
-        `<div class="way"><h3>🌱 ${t('win.care')}</h3><p>${t('win.careHow')}</p><p class="now">${t('win.careNow', {
+        `<div class="way"><h3>🌷 ${t('win.care')}</h3><p>${t('win.careHow')}</p><p class="now">${t('win.careNow', {
           h: Math.round(s.health) + (s.health >= CARE_HEALTH ? ' ✓' : ''), tech: yes(me.known.includes('living')), garden: gardenText })}</p></div>` +
+        `<div class="way"><h3>🌱 ${t('win.climb')}</h3><p>${t('win.climbHow')}</p><p class="now">${stalks}</p></div>` +
         `<div class="way"><h3>⚔️ ${t('win.conquest')}</h3><p>${t('win.conquestHow')}</p><p class="now">${t('win.conquestNow', caps)}</p></div>` +
         `<div class="way"><h3>⭐ ${t('win.score')}</h3><p>${t('win.scoreHow', { last: LAST_TURN })}</p><p class="small">${t('win.scorePoints')}</p>` +
         `<table class="scores"><tr><th></th>${['cities', 'people', 'techs', 'wonders', 'planet', 'projects'].map((k) => `<th>${t(`win.col.${k}` as StringKey)}</th>`).join('')}<th>${t('win.scores')}</th></tr>${rows}</table></div>` +
         `<p class="sub">${t('win.wonders')}</p><ul class="wonders">${wonders}</ul>`,
       items: [{ label: t('win.close'), act: () => this.menuDone() }], back: () => this.menuDone(),
+    });
+  }
+
+  // ---------------------------------------------------------------- the Great Beanstalk
+
+  /** The work that goes into a people's beanstalk now, each turn. */
+  private stalkWork(owner: number): number {
+    const s = this.s!, land = landOwners(s);
+    return s.cities.filter((c) => c.owner === owner && c.build === 'stalk').reduce((n, c) => n + Math.round(cityWork(s, c, land).total.work * paceOf(s, owner)), 0);
+  }
+
+  /** Your beanstalk reached a new height: the camera looks up at it, and your beans ask how to go on. */
+  private askStalk(): void {
+    const s = this.s!, k = stalkOf(s, 0);
+    if (!k || !pickDue(k)) return;
+    this.enqueue(() => {
+      const h = pickDue(k);
+      if (!h || this.s !== s) return this.menuDone();
+      sfx('wonder');
+      this.watchStalk(k, 1e9);
+      const vars = { more: Math.round((LEAVES - 1) * 100), guests: GUESTS, own: OWN_WORK, soup: SOUP, chance: Math.round(TIPTOE * 100), up: TIPTOE_UP, down: SNEEZE };
+      const choose = (p: StalkPick) => {
+        const slept = pickStalk(s, k, p);
+        sfx(slept ? 'built' : 'worse');
+        const said = t((p === 'tiptoe' ? (slept ? 'stalk.did.tiptoe' : 'stalk.did.sneeze') : `stalk.did.${p}`) as StringKey, vars);
+        this.save();
+        this.sync();
+        this.hud.menu({ cls: 'place stalk-msg', title: `🌱 ${t(`stalk.at.${h}` as StringKey)}`, html: `<p>${said}</p>`, items: [{ label: t('msg.ok'), cls: 'primary', act: () => this.stalkDone() }], back: () => this.stalkDone() });
+      };
+      const [a, b] = STALK_PICKS[h - 1];
+      this.hud.menu({
+        cls: 'place stalk-msg', title: `🌱 ${t(`stalk.at.${h}` as StringKey)}`, pick: true,
+        html: `<p>${t(`stalk.ask.${h}` as StringKey)}</p>`,
+        items: [a, b].map((p) => ({ label: `<b>${t(`stalk.pick.${p}` as StringKey)}</b><span>${t(`stalk.pickInfo.${p}` as StringKey, vars)}</span>`, cls: 'use', act: () => choose(p) })),
+      });
+    });
+  }
+  private stalkDone(): void {
+    if (this.lookUp) this.lookUp.hold = this.lookUp.t;
+    this.menuDone();
+  }
+
+  /** How a beanstalk is doing, in a line. */
+  private stalkLine(k: Stalk): string {
+    const s = this.s!, up = growthFrom(s, k, this.stalkWork(k.owner)), left = MOON - k.grown;
+    if (left <= 0) return t('stalk.there');
+    return up > 0 ? t('stalk.pace', { up, n: this.turnsText(Math.ceil(left / up)) }) : t('stalk.still');
+  }
+
+  /** The beanstalk card: everybody's stalks, how fast yours grows and why, and who feeds it. */
+  private showStalk(): void {
+    const s = this.s;
+    if (!s || this.demo) return;
+    const mine = stalkOf(s, 0), knows = s.players[0].known.includes('moonbean');
+    const row = (k: Stalk) => {
+      const p = s.players[k.owner], c = s.cities.find((x) => x.id === k.city)!;
+      return `<div class="stalk-row"><p class="who"><b class="dot" style="background:${css(p.color)}"></b>${k.owner === 0 ? t('win.you') : p.people} · ${s.players[0].seen[c.at] ? c.name : t('stalk.somewhere')}<span>${this.stalkLine(k)}</span></p>` +
+        `<div class="bar stalk"><i style="width:${(k.grown / MOON) * 100}%"></i>${HEIGHTS.slice(0, 3).map((h) => `<u style="left:${(h / MOON) * 100}%"></u>`).join('')}<span>${Math.round((k.grown / MOON) * 100)} %</span></div></div>`;
+    };
+    const all = [...(s.stalks ?? [])].sort((a, b) => Number(b.owner === 0) - Number(a.owner === 0) || b.grown - a.grown).filter((k) => k.owner === 0 || this.known.has(k.owner) || heightOf(k.grown) >= 2);
+    const feeds = s.cities.filter((c) => c.owner === 0 && c.build === 'stalk'), idle = idleCities(s);
+    const light = lightAt(s.health), lines: string[] = [];
+    if (mine) {
+      lines.push(t(feeds.length ? 'stalk.feeds' : 'stalk.feedsNone', { list: feeds.map((c) => c.name).join(', '), n: this.stalkWork(0) }));
+      lines.push(t(light >= 1 ? 'stalk.lightFull' : 'stalk.lightLess', { h: Math.round(s.health), pct: Math.round(light * 100) }));
+      for (const p of mine.picks) lines.push(`${t(`stalk.pick.${p}` as StringKey)}: ${t(`stalk.now.${p}` as StringKey, { more: Math.round((LEAVES - 1) * 100), n: GUESTS * guests(s, mine), own: OWN_WORK })}`);
+    } else lines.push(t(knows ? 'stalk.canPlant' : 'stalk.needs'));
+    this.hud.menu({
+      cls: 'winning stalk-card', title: `🌱 ${t('stalk.title')}`,
+      html: `<p>${t('stalk.what')}</p>${all.map(row).join('')}<p class="sub">${t('stalk.yours')}</p><ul class="tips">${lines.map((l) => `<li>${l}</li>`).join('')}</ul><p class="small">${t('stalk.taken')}</p>`,
+      items: [
+        ...(knows && idle.length && (!mine || mine.grown < MOON) && mine ? [{ label: t('stalk.idleFeed', { n: idle.length }), cls: 'primary', act: () => {
+          for (const c of idle) c.build = 'stalk';
+          sfx('click');
+          this.save();
+          this.sync();
+          this.showStalk();
+        } }] : []),
+        ...(all[0] && s.players[0].seen[s.cities.find((c) => c.id === all[0].city)!.at] ? [{ label: t('stalk.look'), act: () => { this.hud.closeMenu(); this.watchStalk(all[0], 5); this.menuDone(); } }] : []),
+        { label: t('win.close'), act: () => this.menuDone() },
+      ],
+      back: () => this.menuDone(),
     });
   }
 
@@ -1693,7 +1833,7 @@ export class Game {
     const p = s.players[o.player];
     const mine = o.player === 0;
     const items = [
-      { label: t('victory.keep'), cls: 'primary', act: () => this.menuDone() },
+      { label: t('victory.keep'), cls: 'primary', act: () => { this.stalks.endParty(); this.menuDone(); } },
       { label: t('victory.new'), cls: '', act: () => this.showLevels() },
     ];
     if (couch?.back) items.push({ label: t('title.back'), cls: '', act: () => this.backToIsland() });
@@ -1815,7 +1955,7 @@ export class Game {
   }
 
   private buildName(id: BuildId): string {
-    return isUnit(id) ? t(`unit.${id}` as StringKey) : isWonder(id) ? t(`wonder.${id}` as StringKey) : isProject(id) ? t(`proj.${id}` as StringKey) : t(`bld.${id}` as StringKey);
+    return isUnit(id) ? t(`unit.${id}` as StringKey) : isWonder(id) ? t(`wonder.${id}` as StringKey) : isProject(id) ? t(`proj.${id}` as StringKey) : isStalk(id) ? t('stalk.build') : t(`bld.${id}` as StringKey);
   }
 
   /** Moves left, in thirds when roads made them fractional (2⅔). */
@@ -1834,6 +1974,7 @@ export class Game {
       ...(d.jobs ?? []).map((k) => t(`job.${k}` as StringKey)),
       ...(d.wonders ?? []).map((k) => t(`wonder.${k}` as StringKey)),
       ...(d.projects ?? []).map((k) => t(`proj.${k}` as StringKey)),
+      ...(d.stalk ? [t('stalk.build')] : []),
     ].join(', ');
   }
 
@@ -1857,18 +1998,21 @@ export class Game {
     const research = !n ? '' : me.research
       ? `<button class="research-chip" title="R">💡 ${t('research.chip', { tech: t(`tech.${me.research}` as StringKey), n: this.turnsText(turnsToLearn(s, 0)) })}</button>`
       : available(me.known).length ? `<button class="research-chip ask" title="R">💡 ${t('research.choose')}</button>` : '';
+    const tall = stalkOf(s, 0) ?? s.stalks?.filter((k) => this.known.has(k.owner)).sort((a, b) => b.grown - a.grown)[0];
     this.hud.top.innerHTML =
       `<span class="people"><b style="background:${css(me.color)}"></b>${me.people}${me.leader && me.leader !== 'You' ? ` · ${me.leader}` : ''}</span>` +
       `<span class="turn">${t('top.turn', { turn: s.turn })}</span>` +
       `<span class="cities">${n === 1 ? t('top.city1') : t('top.cities', { n })}</span>` + research +
       (n ? this.planetChip() : '') +
       (n ? `<button class="win-btn${s.over ? ' done' : ''}" title="V">🏆 ${t('top.win')}</button>` : '') +
+      (tall ? `<button class="stalk-btn" title="T">🌱 ${Math.round((tall.grown / MOON) * 100)} %</button>` : me.known.includes('moonbean') ? `<button class="stalk-btn" title="T">🌱</button>` : '') +
       (this.known.size ? `<button class="peoples-btn${s.players.some((p) => p.dip?.war && p.alive) ? ' war' : ''}" title="P">🤝 ${t('top.peoples')}</button>` : '') +
       `<button class="menu-btn" title="Esc">☰</button>`;
     this.hud.top.querySelector('.menu-btn')!.addEventListener('click', () => this.pause());
     this.hud.top.querySelector('.peoples-btn')?.addEventListener('click', () => this.showPeoples());
     this.hud.top.querySelector('.research-chip')?.addEventListener('click', () => this.showResearch());
     this.hud.top.querySelector('.planet-btn')?.addEventListener('click', () => this.showPlanet());
+    this.hud.top.querySelector('.stalk-btn')?.addEventListener('click', () => this.showStalk());
     this.hud.top.querySelector('.win-btn')?.addEventListener('click', () => this.showWinning());
 
     const need = this.nextNeed();
@@ -1992,13 +2136,14 @@ export class Game {
         return `<button data-build="${id}" class="${c.build === id ? 'on' : ''}${breaks ? ' breaks' : ''}${isWonder(id) ? ' wonder' : ''}${isProject(id) ? ' project' : ''}" title="${tip}"><b>${this.buildName(id)}</b><span>${this.turnsText(turnsToBuild(s, c, id))}${small}</span></button>`;
       };
       const units = opts.filter(isUnit).map(btn).join('');
-      const blds = opts.filter((id) => !isUnit(id) && !isWonder(id)).map(btn).join('');
+      const blds = opts.filter((id) => !isUnit(id) && !isWonder(id) && !isProject(id) && !isStalk(id)).map(btn).join('');
+      const stalk = opts.includes('stalk') ? `<button data-build="stalk" class="project stalk${c.build === 'stalk' ? ' on' : ''}" title="${t('stalk.what')}"><b>${t(stalkOf(s, 0) ? 'stalk.feed' : 'stalk.plant')}</b><span>${t('stalk.gives', { n: work.total.work })}</span></button>` : '';
       const wonders = opts.filter(isWonder).map(btn).join('');
       const projects = opts.filter(isProject).map(btn).join('');
       const cost = c.build ? costFor(s, c.owner, c.build) : 1;
       const has = (c.blds.length ? `<p class="info has">${t('city.has', { list: c.blds.map((k: BuildingKind) => t(`bld.${k}` as StringKey)).join(', ') })}</p>` : '') +
         (c.wonders.length ? `<p class="info has wonders">🏛 ${t('city.hasWonders', { list: c.wonders.map((k) => t(`wonder.${k}` as StringKey)).join(', ') })}</p>` : '');
-      const doing = c.build ? `${this.buildName(c.build)}: ${c.work} / ${cost}` : t('city.nothing');
+      const doing = c.build === 'stalk' ? t('stalk.feeding', { n: work.total.work }) : c.build ? `${this.buildName(c.build)}: ${c.work} / ${cost}` : t('city.nothing');
       p.innerHTML =
         `<h2><b style="background:${css(me.color)}"></b>${c.name}${c.capital ? ` <small>${t('city.capital')}</small>` : ''}</h2>` +
         `<p class="status">${t('city.size', { size: c.size })} · ${growText}</p>` +
@@ -2009,7 +2154,8 @@ export class Game {
         (c.blds.includes('factory') ? `<div class="acts"><button data-act="retire" class="retire">🏭 ${t('act.retire')}</button></div>` : '') +
         (c.build === 'factory' && hasPact(s) ? `<p class="why">${t('city.pactWarn')}</p>` : '') +
         `<p class="sub">${t('city.building')}</p>` +
-        `<div class="bar work${c.build ? '' : ' idle'}"><i style="width:${c.build ? Math.min(100, (c.work / cost) * 100) : 0}%"></i><span>${doing}</span></div>` +
+        `<div class="bar work${c.build ? '' : ' idle'}"><i style="width:${c.build === 'stalk' ? ((stalkOf(s, 0)?.grown ?? 0) / MOON) * 100 : c.build ? Math.min(100, (c.work / cost) * 100) : 0}%"></i><span>${doing}</span></div>` +
+        (stalk ? `<p class="sub small">🌱 ${t('stalk.title')}</p><div class="builds">${stalk}</div>` : '') +
         // planet projects come first: they are few, they come late, and they matter most then
         (projects ? `<p class="sub small">${t('city.projects')}</p><div class="builds">${projects}</div>` : '') +
         `<p class="sub small">${t('city.units')}</p><div class="builds">${units}</div>` +
@@ -2189,6 +2335,7 @@ export class Game {
       else if (e.key === 'p' || e.key === 'P') this.showPeoples();
       else if (e.key === 'g' || e.key === 'G') this.showPlanet();
       else if (e.key === 'v' || e.key === 'V') this.showWinning();
+      else if (e.key === 't' || e.key === 'T') this.showStalk();
       else if (e.key === 'm' || e.key === 'M') this.toggleSound();
     });
     addEventListener('keyup', (e) => this.held.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
@@ -2196,12 +2343,35 @@ export class Game {
   }
 
   private placeCamera(): void {
-    const up = Math.sin(this.pitch) * this.dist, back = Math.cos(this.pitch) * this.dist;
-    this.camera.position.set(this.target.x, up, this.target.z + back);
-    this.camera.lookAt(this.target);
+    const l = this.lookUp, u = this.upNow * this.upNow * (3 - 2 * this.upNow);
+    const pitch = this.pitch + (0.16 - this.pitch) * u, d = this.dist * (1 - u) + 11 * u;
+    const lift = l ? Math.max(1.2, this.stalks.focusOf(l.city) - 1.1) * u : 0;
+    this.camera.position.set(this.target.x, Math.sin(pitch) * d + lift, this.target.z + Math.cos(pitch) * d);
+    this.camera.lookAt(this.target.x, this.target.y + lift, this.target.z);
   }
 
   // ================================================================ the loop
+
+  /** Looks up along a beanstalk for a while: the camera sinks, turns to it, and follows its tip. */
+  private watchStalk(k: Stalk, hold: number, done?: () => void): void {
+    const c = this.s!.cities.find((x) => x.id === k.city);
+    if (!c) return done?.();
+    const p = center(c.at, this.s!.w);
+    this.goal.set(p.x, 0, p.z);
+    this.lookUp = { city: k.city, t: 0, hold, ...(done ? { done } : {}) };
+  }
+  private followStalk(dt: number): void {
+    const l = this.lookUp;
+    this.hud.root.classList.toggle('watching', !!l && l.t < l.hold);
+    const to = l && l.t < l.hold ? 1 : 0;
+    this.upNow = Math.max(0, Math.min(1, this.upNow + Math.sign(to - this.upNow) * dt * 0.9));
+    if (!l) return;
+    const c = l.t < l.hold && this.s!.cities.find((x) => x.id === l.city);
+    if (c) this.goal.copy(this.board!.top(c.at)).setY(0); // (whatever was picked meanwhile)
+    l.t += dt;
+    if (l.t >= l.hold && l.done) { const f = l.done; delete l.done; f(); }
+    if (l.t >= l.hold && this.upNow <= 0) this.lookUp = null;
+  }
 
   /** The sky, haze, and sunlight follow the planet's health: clear and blue when fresh, brown and dim when sick. */
   private tintSky(): void {
@@ -2247,6 +2417,8 @@ export class Game {
       this.life.update(dt, this.time, s.players[0].seen);
       this.finds.update(dt, this.time);
       this.seaView.update(dt, this.time);
+      this.stalks.update(dt, this.time, this.upNow);
+      this.followStalk(dt);
       this.skyH += ((this.demo ? 100 : s.health) - this.skyH) * Math.min(1, dt * 1.5);
       this.tintSky();
       this.listen(dt);
@@ -2347,6 +2519,9 @@ export class Game {
       sights: () => this.life.sights(),
       finds: () => this.finds.counts,
       sea: () => this.seaView.counts,
+      stalks: () => this.stalks.count,
+      stalkCard: () => this.showStalk(),
+      watch: (sec: number) => { for (let k = 0; k < sec * 20; k++) { this.time += 0.05; this.stalks.update(0.05, this.time, this.upNow); this.followStalk(0.05); this.target.lerp(this.goal, 0.3); } },
       /** Strokes and triangles of one picture, with and without what there is to find. */
       cost: () => [true, false].map((on) => { this.finds.group.visible = on; this.renderer.render(this.scene, this.camera); const r = this.renderer.info.render; this.finds.group.visible = true; return [r.calls, r.triangles]; }),
       /** Shows a turn event as if it just happened (tests use it for rare rival offers). */

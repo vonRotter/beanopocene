@@ -1,6 +1,7 @@
 // Wonders (docs/design.md, "Wonders"): one of each in the world; the first people to finish one gets it, and it goes
 // with its city when the city is taken. And the ways to win ("Winning"): by care, by conquest, or by score at the end.
 
+import { MOON } from './stalk';
 import type { City, GameState } from './state';
 import { TECHS, TECH_IDS, type TechId } from './techs';
 
@@ -50,7 +51,7 @@ export function wondersOpen(s: GameState, player: number): WonderKind[] {
 
 // ---------------------------------------------------------------- winning
 
-export type Victory = 'care' | 'conquest' | 'score';
+export type Victory = 'care' | 'climb' | 'conquest' | 'score';
 
 export interface Score {
   cities: number;
@@ -82,12 +83,14 @@ export function capitalsHeld(s: GameState, player: number): { held: number; of: 
   return { held: caps.filter((c) => c.owner === player).length, of: caps.length };
 }
 
-/** Has someone won? Care first, then conquest; at the end of the last turn, the best score. */
+/** Has someone won? Care first, then the beanstalk at the moon, then conquest; at the end of the last turn, the best score. */
 export function winner(s: GameState): { player: number; how: Victory } | null {
   for (const p of s.players) {
     if (!p.alive) continue;
     if (s.health >= CARE_HEALTH && holds(s, p.id, 'garden')) return { player: p.id, how: 'care' };
   }
+  const top = s.stalks?.find((k) => k.grown >= MOON && s.players[k.owner].alive);
+  if (top) return { player: top.owner, how: 'climb' };
   for (const p of s.players) {
     if (!p.alive) continue;
     const c = capitalsHeld(s, p.id);

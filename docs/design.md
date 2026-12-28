@@ -545,10 +545,49 @@ One of each in the world; the first people to finish one gets it.
   score at turn 200. With everyone building Factories, the planet now bottoms out at about 17 around turn
   125 (all of stage 3) before the Spark Age repairs it.
 
+## The Great Beanstalk
+
+Two things were weak late in the game. After turn 120, a city had nothing left to build in 89 % of its turns
+([How it played](#how-it-played-simulator-30-seeds-a-setting-200-turns)), and there was only one peaceful goal, the World
+Garden, which suits a people that keeps small and clean. A people with many cities and smoking Factories had nothing to
+aim at: in 40 simulated games on Hard, an expanding player lost all 40 to Lady Lima's Garden.
+
+The beanstalk (`src/rules/stalk.ts`) is a goal for a whole people:
+
+- **The Moon Bean** (Spark Age, 700 ideas, after Spark) lets a city plant it. From then on every city can *feed* it: all its
+  work that turn becomes growth, turn after turn, until you tell it to do something else. 4000 growth reaches the moon and
+  wins. With all cities feeding, that is about 25 to 35 turns.
+- **It needs light.** All the work counts from health 70, three quarters from 50, half from 30, and a quarter below. So the
+  smoky way there is slower, and the planet still matters to a people that does not want the Garden.
+- **Three heights, three choices**, each asked once, with the camera looking up at the stalk: above the roofs (500: deep
+  roots, safe from storms, or many leaves, +15 %), in the clouds (1400: open to everybody, +10 a turn from each people you
+  are not at war with, or only your own, +2 work in every city), and above the clouds (2600: soup for the sleeping giant,
+  +200 for all your stored food, or tiptoe past him, 65 in 100 for +400, else −280).
+- **Everybody sees it.** From the clouds on, every people knows where it stands. Old Fava can threaten you for having one
+  taller than his, and his army then marches on that city first. Whoever takes the city takes the stalk (three quarters
+  of it is left). That works both ways: a rival's stalk can be raced, or taken.
+- **The rivals** grow their own when everything they need is built. Old Fava looks for the Moon Bean; Lady Lima comes to it
+  late. Both tell you when they plant one.
+
+**Measured** (the simulator, 40 seeds a line on the Garden, Hard; the player's side is played by the computer, which never
+goes to war over a beanstalk and never looks at anyone else's):
+
+| Player's side | Before | After |
+|---|---|---|
+| Expander | Lima by care 40 | Fava by climb 18, Lima by care 9, you by climb 7, Lima by climb 6 |
+| Builder | Lima by care 27, you by care 13 | Lima by care 24, Fava by climb 10, you by care 6 |
+| Practised (goes straight for the Garden) | you by care 24, Lima by care 16 | you by care 23, Lima by care 11, Fava by climb 6 |
+
+On Normal, the expander won 2 of 20 before and 16 of 20 now, all by the beanstalk, around turn 160. The builder loses more
+often than before (25 of 40 won on Normal, against 19 of 20), mostly because this simulated player always learns the
+cheapest idea first and so learns the Moon Bean on its way to the Garden without needing it. The practised player, who
+picks its research, is not affected. How people play it has not been measured.
+
 ## Winning
 
 - **Care victory:** learn Living Planet and build the World Garden, and have planet health 75 or more (a
   Garden built earlier waits for it).
+- **The climb:** grow [the Great Beanstalk](#the-great-beanstalk) to the moon before anyone else.
 - **Conquest victory:** hold every rival's first city (its capital).
 - At turn 200, the game ends with a score: 2 a city, 1 a person, 2 a tech, 10 a wonder, 5 a planet project,
   and the planet's health / 4 (the same for everyone).
@@ -597,7 +636,7 @@ get a head start in work and ideas).
   first; a second click confirms); drag or use the edges to pan; wheel to zoom.
 - **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
   needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working, or a Scout or an empty boat explores,
-  M sound.
+  T the beanstalk, M sound.
 - **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
 
 ## Look

@@ -15,6 +15,7 @@ import { available, buildingUnlocked, jobUnlocked, projectUnlocked, TECHS, unitU
 import { canFarm, canMine, PLACE, PLACE_HEALTH, TERRAIN, tileYield, type Yield } from './terrain';
 import { findAt, noteSights, openFind, placeFinds, restGiants, rivalPick, type FindKind } from './finds';
 import { endRoutes, placeSea, rivalUse, routeYield, seaAt, useSea, type SeaKind } from './sea';
+import { MOON, OWN_WORK, stalkOf, stalksGrow, takeStalk } from './stalk';
 import { has, HEAL } from './vets';
 import { folkOf, thaw, unitCost, WAY_GROW, WORN_HEALTH, type FolkId, type WorldId } from './worlds';
 import { isBoat, UNIT_ORDER, UNITS, type Unit, type UnitKind } from './units';
@@ -344,6 +345,7 @@ export function takeCity(s: GameState, c: City, by: number, ev: TurnEvent[] = []
   c.build = null;
   c.blds = c.blds.filter((b) => b !== 'walls');
   reveal(s, by, c.at, 2);
+  takeStalk(s, c, by, ev);
   ev.push({ kind: 'captured', city: c.id, owner: by, other: from });
   updateAlive(s, ev);
 }
@@ -467,6 +469,7 @@ export function cityWork(s: GameState, c: City, land = landOwners(s)): { tiles: 
     total.work += sea.work;
     total.ideas += sea.ideas;
   }
+  if (stalkOf(s, c.owner)?.picks.includes('own')) total.work += OWN_WORK;
   return { tiles, total };
 }
 
@@ -499,9 +502,11 @@ export function turnsToGrow(s: GameState, c: City): number {
   return f > 0 ? Math.max(1, Math.ceil((needFor(s, c) - c.food) / f)) : Infinity;
 }
 
+/** Feeding the Great Beanstalk (stalk.ts): not a thing a city finishes, but work it gives every turn. */
+export const isStalk = (id: BuildId): id is 'stalk' => id === 'stalk';
 export const isUnit = (id: BuildId): id is UnitKind => id in UNITS;
 export const buildCost = (id: BuildId): number =>
-  isUnit(id) ? UNITS[id].cost : isWonder(id) ? WONDERS[id].cost : isProject(id) ? PROJECTS[id].cost : BUILDINGS[id as BuildingKind].cost;
+  isUnit(id) ? UNITS[id].cost : isWonder(id) ? WONDERS[id].cost : isProject(id) ? PROJECTS[id].cost : isStalk(id) ? MOON : BUILDINGS[id as BuildingKind].cost;
 
 /** What it costs this people (some peoples pay more or less for some units, worlds.ts). */
 export const costFor = (s: GameState, owner: number, id: BuildId): number =>
@@ -509,7 +514,7 @@ export const costFor = (s: GameState, owner: number, id: BuildId): number =>
 
 /** Turns until a build is done (the current one by default). */
 export function turnsToBuild(s: GameState, c: City, id: BuildId | null = c.build): number {
-  if (!id) return Infinity;
+  if (!id || isStalk(id)) return Infinity;
   const w = cityWork(s, c).total.work;
   return w > 0 ? Math.max(1, Math.ceil((costFor(s, c.owner, id) - c.work) / w)) : Infinity;
 }
@@ -524,6 +529,7 @@ export function buildOptions(s: GameState, c: City): BuildId[] {
     ...BUILDING_KINDS.filter((b) => buildingUnlocked(known, b) && !c.blds.includes(b) && !(b === 'factory' && (c.retired || folkOf(s, c.owner) === 'grove'))),
     ...wondersOpen(s, c.owner),
     ...projectsOpen(s, c),
+    ...(known.includes('moonbean') && !(stalkOf(s, c.owner) && stalkOf(s, c.owner)!.grown >= MOON) ? ['stalk' as const] : []),
   ];
 }
 
@@ -687,7 +693,8 @@ export interface TurnEvent {
     | 'dry' | 'flood' | 'storm' | 'green' | 'stage' | 'pactOffer' | 'pactBroken'
     | 'wonder' | 'wonderLost' | 'wonderStarted' | 'victory' | 'gardenWaits' | 'retired'
     | 'ask' | 'askDone' | 'backDown' | 'explored' | 'thaw' | 'find' | 'findTaken' | 'sight'
-    | 'sea' | 'seaTaken' | 'route' | 'routeLost';
+    | 'sea' | 'seaTaken' | 'route' | 'routeLost'
+    | 'stalkPlanted' | 'stalkUp' | 'stalkStorm' | 'stalkTaken';
   city: number;
   unit?: UnitKind;
   building?: BuildingKind;
@@ -741,6 +748,7 @@ export function endTurn(s: GameState): TurnEvent[] {
     }
   }
   const ideas = new Map<number, number>();
+  const fed = new Map<number, { work: number; first: City }>();
   const land = landOwners(s);
   for (const c of [...s.cities]) {
     const { total } = cityWork(s, c, land);
@@ -759,6 +767,13 @@ export function endTurn(s: GameState): TurnEvent[] {
         ev.push({ kind: 'starved', city: c.id });
       }
       c.food = 0;
+    }
+    if (c.build === 'stalk') {
+      // it gives this turn's work to the beanstalk (what it had stored it keeps)
+      const f = fed.get(c.owner) ?? { work: 0, first: c };
+      f.work += Math.round(total.work * pace);
+      fed.set(c.owner, f);
+      continue;
     }
     c.work += Math.round(total.work * pace);
     if (!c.build) continue;
@@ -792,6 +807,7 @@ export function endTurn(s: GameState): TurnEvent[] {
     c.build = null;
     ev.push({ kind: 'idle', city: c.id });
   }
+  stalksGrow(s, fed, ev);
   for (const p of s.players) {
     p.ideas += ideas.get(p.id) ?? 0;
     // the rivals choose their research by their own minds when they act (ai.ts); a rival that has not acted this
