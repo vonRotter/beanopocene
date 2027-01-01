@@ -143,6 +143,11 @@ Next (from the design): Sprout's step-by-step help, difficulty levels, sound, an
 | Sound on or off | M |
 | Pause (Sprout's help, sound, controls) | Esc |
 
+On a controller (`src/ui/pad.ts`): the left stick moves the white ring over the map (let go, and it settles on a tile), A
+picks and goes, B is one step back, X is the next thing to do or the end of the turn, Y the next unit, the right stick
+zooms, and Start pauses. The D-pad steps between the buttons on the screen, and in a menu the stick does too. The hints
+at the bottom and the words in the texts follow what is being used.
+
 ## Run it
 
 ```sh
@@ -153,6 +158,7 @@ npm run build
 # a browser check against a running server (vite preview):
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium npm run smoke
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/sprout.mjs   # Sprout and the levels
+URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/pad.mjs      # a game on the controller alone
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/planet.mjs   # the land's look, life, and the music
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/worlds.mjs   # choosing a world and a people, and the ice
 URL=http://127.0.0.1:4173/ CHROME=/path/to/chromium node tests/finds.mjs   # old places, giants, great places, veterans

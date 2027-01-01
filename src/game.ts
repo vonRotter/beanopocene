@@ -54,6 +54,7 @@ import { Stalks } from './render/stalk';
 import {
   GUESTS, growthFrom, guests, HEIGHTS, heightOf, LEAVES, lightAt, MOON, OWN_WORK, pickDue, pickStalk, SNEEZE, SOUP, STALK_PICKS, stalkOf, TIPTOE, TIPTOE_UP, type Stalk, type StalkPick,
 } from './rules/stalk';
+import { Pad, type PadHost } from './ui/pad';
 import { HELP, helpDid, helpNext, helpNow, helpOn, type HelpDo } from './help';
 
 const SAVE = 'beanopocene.save';
@@ -77,6 +78,9 @@ type Sel = { kind: 'unit'; id: number } | { kind: 'city'; id: number } | { kind:
 /** A planned move, or a planned attack ('fight'), walk into an empty city or onto beans that never fight ('walk'), or
  * an attack on a people at peace ('peace': the second click asks about war). */
 type Pending = { to: number; path: number[]; attack?: 'fight' | 'walk' | 'peace' } | null;
+
+/** How far south of a tile the camera aims when it looks at it. */
+const LOOK_BACK = 1.2;
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -130,6 +134,7 @@ export class Game {
   private readonly held = new Set<string>();
   private drag: { x: number; y: number; world: THREE.Vector3 | null; moved: boolean; button: number } | null = null;
   private mouse = { x: 0, y: 0, in: false };
+  private readonly pad: Pad;
   private autoNext = 0;
   /** The unit that just moved or fought, for autoNext (a unit you picked since then stays picked). */
   private autoFor = -1;
@@ -165,6 +170,7 @@ export class Game {
     this.sprout.hidden = true;
     this.hud.endBtn.addEventListener('click', () => this.endOrNext());
     this.bindInput();
+    this.pad = new Pad(this.hud.root, this.hud.menuRoot, this.padHost());
     addEventListener('resize', () => this.resize());
     this.resize();
     this.showTitle();
@@ -2240,7 +2246,7 @@ export class Game {
 
   private lookAt(i: number, snap = false): void {
     const p = center(i, this.s!.w);
-    this.goal.set(p.x, 0, p.z + 1.2);
+    this.goal.set(p.x, 0, p.z + LOOK_BACK);
     if (snap) this.target.copy(this.goal);
   }
 
@@ -2342,6 +2348,33 @@ export class Game {
     addEventListener('blur', () => this.held.clear());
   }
 
+  /** What the controller does here: its spot is the tile in the middle of the picture (where lookAt puts things). */
+  private padHost(): PadHost {
+    return {
+      menuOpen: () => this.hud.menuOpen,
+      mapOpen: () => !!this.s && !this.demo && !this.hud.menuOpen && !this.lookUp,
+      move: (x, y, dt) => {
+        const sp = this.dist * 0.8 * dt;
+        this.goal.x += x * sp;
+        this.goal.z += y * sp;
+        this.target.lerp(this.goal, Math.min(1, dt * 12)); // (the spot is the map under it: no trailing behind)
+      },
+      settle: () => { const i = this.padTile(); if (i >= 0) this.lookAt(i); },
+      zoom: (by) => { this.distGoal = Math.max(7, Math.min(28, this.distGoal * (1 + by * 1.6))); },
+      click: () => this.clickTile(this.padTile()),
+      back: () => {
+        if (this.hud.menuEscape()) return;
+        if (this.pending) { this.pending = null; this.refresh(); } else this.clearSel();
+      },
+      next: () => this.endOrNext(),
+      nextUnit: () => this.nextUnit(),
+      pause: () => this.pause(),
+    };
+  }
+  private padTile(): number {
+    return this.s ? tileAt(this.goal.x, this.goal.z - LOOK_BACK, this.s.w, this.s.h) : -1;
+  }
+
   private placeCamera(): void {
     const l = this.lookUp, u = this.upNow * this.upNow * (3 - 2 * this.upNow);
     const pitch = this.pitch + (0.16 - this.pitch) * u, d = this.dist * (1 - u) + 11 * u;
@@ -2391,6 +2424,7 @@ export class Game {
     requestAnimationFrame(() => this.frame());
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.pad.update(Math.min(0.25, (now - this.last) / 1000));
     this.last = now;
     this.time += dt;
     const s = this.s, b = this.board;
@@ -2458,14 +2492,19 @@ export class Game {
 
   private hoverTip(): void {
     const tip = this.hud.tip;
-    const i = this.mouse.in && !this.drag?.moved && !this.hud.menuOpen ? this.tileUnder(this.mouse.x, this.mouse.y) : -1;
+    const pad = this.pad.on && !this.demo && !this.lookUp;
+    const i = this.hud.menuOpen ? -1 : pad ? this.padTile() : this.mouse.in && !this.drag?.moved ? this.tileUnder(this.mouse.x, this.mouse.y) : -1;
     if (i !== this.hover) {
       this.hover = i;
       this.board!.setHover(i);
       if (i >= 0) tip.innerHTML = this.tileHtml(i);
     }
     tip.hidden = i < 0;
-    if (i >= 0) {
+    if (i >= 0 && pad) {
+      const r = this.renderer.domElement.getBoundingClientRect(), v = this.board!.top(i).project(this.camera);
+      tip.style.left = `${r.left + (v.x * 0.5 + 0.5) * r.width + 62}px`;
+      tip.style.top = `${r.top + (-v.y * 0.5 + 0.5) * r.height + 10}px`;
+    } else if (i >= 0) {
       tip.style.left = `${this.mouse.x + 18}px`;
       tip.style.top = `${this.mouse.y + 14}px`;
     }
@@ -2503,6 +2542,8 @@ export class Game {
         return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
       },
       lookAt: (i: number) => this.lookAt(i, true),
+      /** The tile under the controller's spot, and whether the controller is in use. */
+      pad: () => ({ on: this.pad.on, tile: this.padTile() }),
       endTurn: () => this.doEndTurn(),
       pick: (id: number) => { const u = this.unit(id); if (u) this.selectUnit(u, false); },
       peoples: () => this.showPeoples(),

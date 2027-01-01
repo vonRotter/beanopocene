@@ -637,7 +637,8 @@ get a head start in work and ideas).
 - **Keyboard:** WASD or arrows pan; Space or Enter ends the turn; Tab goes to the next unit that
   needs orders; F fortify, B found a city, Z wait, U upgrade, K a Gardener keeps working, or a Scout or an empty boat explores,
   T the beanstalk, M sound.
-- **Gamepad:** later (a cursor on the board, A to select and confirm, B to cancel).
+- **Gamepad:** the left stick moves a ring over the board, A selects and confirms, B cancels, X is the next thing to
+  do, Y the next unit, and the D-pad steps between the buttons on the screen (`src/ui/pad.ts`).
 
 ## Look
 
@@ -658,7 +659,7 @@ light; factories smoke.
 6. **Help and polish:** Sprout's walkthrough, difficulty levels, sound, tests, and a full
    play-through.
 
-Later, beyond milestone 1: more eras (Space Age), gamepad control, Norwegian, bigger maps, more
+Later, beyond milestone 1: more eras (Space Age), Norwegian, bigger maps, more
 rivals. (Kinds of world and peoples to choose came after milestone 6: see "Worlds and peoples".)
 
 ## Code layout
