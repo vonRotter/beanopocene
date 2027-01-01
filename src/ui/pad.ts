@@ -179,16 +179,25 @@ export class Pad {
     }
     const [dx, dy] = STEP[way], a = cur.getBoundingClientRect();
     let best: HTMLElement | null = null, least = Infinity;
+    const ahead: { b: HTMLElement; r: DOMRect; far: number }[] = [];
     for (const b of all) {
       if (b === cur) continue;
       const r = b.getBoundingClientRect();
       // how far ahead it is, and how far to the side (nothing to the side when the two overlap)
-      const ahead = dx ? (dx > 0 ? r.left - a.right : a.left - r.right) : dy > 0 ? r.top - a.bottom : a.top - r.bottom;
-      if (ahead < -6) continue;
+      const on = dx ? (dx > 0 ? r.left - a.right : a.left - r.right) : dy > 0 ? r.top - a.bottom : a.top - r.bottom;
+      if (on < -6) continue;
       const side = dx ? gap(a.top, a.bottom, r.top, r.bottom) : gap(a.left, a.right, r.left, r.right);
       const mid = dx ? Math.abs(r.top + r.bottom - a.top - a.bottom) / 2 : Math.abs(r.left + r.right - a.left - a.right) / 2;
-      const far = Math.max(0, ahead) + side * 2.5 + mid * 0.15;
+      const far = Math.max(0, on) + side * 2.5 + mid * 0.15;
+      ahead.push({ b, r, far });
       if (far < least) { least = far; best = b; }
+    }
+    // up and down go row by row: one that lies wholly before the best, off to the side, comes first
+    while (dy && best) {
+      const t = best.getBoundingClientRect();
+      const more = ahead.filter((o) => o.b !== best && (dy > 0 ? o.r.bottom <= t.top + 2 : o.r.top >= t.bottom - 2)).sort((p, q) => p.far - q.far)[0];
+      if (!more) break;
+      best = more.b;
     }
     if (best) this.stand(best);
   }
